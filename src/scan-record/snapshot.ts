@@ -7,11 +7,33 @@
 import { CURSOR_SNAPSHOT, METHOD_SCAN, addDays, endOfDay, utcDate } from "../open-record/contract";
 import { TEMPLATES, extractSnapshot, isTemplate, type AcsCreatedEvent } from "./acs";
 import { ScanBusyError, scanSlotMaxWaitMs, scanSpacingMs, type ScanCallClass } from "./scan-budget";
-import { SCAN_TIMEOUT_MS, scanCallWorstCaseMs, type ScanApi } from "./scan-client";
+import { SCAN_TIMEOUT_MS, ScanSvUnservedError, scanCallWorstCaseMs, type ScanApi } from "./scan-client";
 import type { CursorRow, RecordStore, SnapshotRow } from "./store";
 
 /** The D+1 00:00Z snapshot is first tried this long after midnight. */
 export const SNAPSHOT_AFTER_MINUTES = 15;
+
+/**
+ * Until this long after midnight the core snapshot is asked of the Super
+ * Validators in the Scan host list alone, never a public host (the Mirror,
+ * api.cantonnodes.com by default): when none of them serves it yet the stage
+ * waits for the next run (sv_pending), with no attempt counted. A Super
+ * Validator writes its D+1 00:00Z snapshot some minutes after midnight, and
+ * the public host can hold it first: from 2026-11-17 to 2026-11-22 (and on
+ * 2026-11-13) the 00:15 read went on from the Super Validator within seconds
+ * and stored every snapshot series of the day from the public host, though a
+ * Super Validator held the same snapshot, with the same counts, within the
+ * hour. So the 00:15, 00:20 and 00:25 runs ask the Super Validators alone,
+ * and from the 00:30 run the public host is the list's last host again:
+ * before the :35 finalize, so the day is still published provisional by D+1
+ * 01:00 UTC (FRESHNESS.provisional_by), and with every SNAPSHOT_RETRY attempt
+ * it can make before the 02:35 finalize makes the day final. A day whose
+ * Super Validators serve the snapshot after 00:25 is still read from the
+ * public host. A list that names no Super Validator is asked whole, as
+ * before. The acs-snapshot health excuses a failed attempt until this same
+ * minute (health.ts snapshotOutcome reads it).
+ */
+export const SNAPSHOT_MIRROR_AFTER_MINUTES = 30;
 
 /** From this long after midnight a day with no stored row is starved: a wait that pages. */
 export const SNAPSHOT_STARVED_AFTER_MINUTES = 4 * 60;
@@ -31,7 +53,7 @@ export const SNAPSHOT_STARVED_AFTER_MINUTES = 4 * 60;
  *   - the answer before the last call, within the timeout.
  * The step holds while no other record or backfill call takes a slot between
  * the read's own calls. One that does (the backfill, 02:00 to 06:00 UTC, only
- * when the day was not read at 00:15) can still leave a later call refused as
+ * when the hour-0 reads missed the day) can still leave a later call refused as
  * busy: it stores nothing and counts no attempt. Allowing for it here would
  * need 320 s for the record class, more than the collector's lock leaves.
  */
@@ -64,10 +86,12 @@ export function licenseReadHeadroomMs(cls: ScanCallClass = "backfill"): number {
 /**
  * After a failed attempt (a busy budget is not one) the stage spends no calls
  * on the same day for `backoffMs`, and stops after `maxAttempts`. Eight
- * attempts half an hour apart cover about four hours from 00:15, past a
- * snapshot Scan serves late; a failure that outlasts them is an outage to page
- * (gave_up), not a reason to spend the shared record queue all day. The
- * backfill repairs the core series of a day the forward stage missed.
+ * attempts half an hour apart cover about four hours from 00:15 (from
+ * SNAPSHOT_MIRROR_AFTER_MINUTES when no Super Validator served it before:
+ * sv_pending counts no attempt), past a snapshot Scan serves late; a failure
+ * that outlasts them is an outage to page (gave_up), not a reason to spend the
+ * shared record queue all day. The backfill repairs the core series of a day
+ * the forward stage missed.
  */
 export const SNAPSHOT_RETRY = { backoffMs: 30 * 60_000, maxAttempts: 8 } as const;
 
@@ -128,23 +152,25 @@ function ofTemplate(answer: AcsAnswer, template: string, recordTime: string): Ac
  * class: snapshotCoreHeadroomMs, or one call more with licenses): it is asked
  * with the deadline less the part after its own worst case, so the ScanApi,
  * which knows its own clock, refuses it unless the last call's check will pass.
+ * `svOnly` asks that first call of the Super Validators alone
+ * (ScanApi.acsSnapshot); it fails with ScanSvUnservedError when none serves it.
  */
 export async function readSnapshot(
   scan: ScanApi,
   migrationId: number,
   date: string,
-  opts: { withLicenses: boolean; deadline?: number },
+  opts: { withLicenses: boolean; deadline?: number; svOnly?: boolean },
 ): Promise<SnapshotRow> {
   const recordTime = endOfDay(date);
   const incomplete = (template: string) => new Error(`snapshot at ${recordTime} is incomplete: no ${template}`);
-  const ask = async (template: string, host?: string, deadline = opts.deadline) =>
-    ofTemplate(await scan.acsSnapshot(migrationId, recordTime, template, host, deadline), template, recordTime);
+  const ask = async (template: string, host?: string, deadline = opts.deadline, svOnly?: boolean) =>
+    ofTemplate(await scan.acsSnapshot(migrationId, recordTime, template, host, deadline, svOnly), template, recordTime);
 
   // Each template is checked right after its own call, so a read that cannot
   // succeed (a second DsoRules, a shape change) spends one to four calls of
   // the shared queue instead of all of them.
   const tail = acsReadHeadroomMs(scan.cls, opts.withLicenses ? 5 : 4) - scanCallWorstCaseMs(scan.cls);
-  const dso = await ask(TEMPLATES.dsoRules, undefined, opts.deadline === undefined ? undefined : opts.deadline - tail);
+  const dso = await ask(TEMPLATES.dsoRules, undefined, opts.deadline === undefined ? undefined : opts.deadline - tail, opts.svOnly);
   // Exactly one DsoRules with members: without members the count is 0 and
   // there is no threshold, a hole too.
   const members = extractPart({ dsoRules: dso.events });
@@ -221,7 +247,8 @@ export interface SnapshotStageResult {
   /**
    * not_due   before 00:15 UTC.
    * already   the day's row is stored with every series.
-   * written   stored this run, or its missing licenses added.
+   * written   stored this run, or its missing licenses added; `detail` names
+   *           the host it was read from.
    * failed    this run spent calls and failed; the next try is SNAPSHOT_RETRY.backoffMs later.
    * waiting   an earlier attempt failed and the next is not due: no calls this run.
    * gave_up   SNAPSHOT_RETRY.maxAttempts attempts failed and the day has no row: no
@@ -230,15 +257,19 @@ export interface SnapshotStageResult {
    *           the core row is stored and SNAPSHOT_RETRY.maxAttempts reads of
    *           its ValidatorLicense count failed: no more calls for this date,
    *           and the day's count stays null.
+   * sv_pending
+   *           before SNAPSHOT_MIRROR_AFTER_MINUTES, no Super Validator served the
+   *           core snapshot yet (ScanSvUnservedError): no attempt counted, and
+   *           the next run asks them again; a public host is not asked until then.
    * starved   the day still has no row from 04:00 UTC (SNAPSHOT_STARVED_AFTER_MINUTES)
    *           and this run could not read it: the budget was busy (no attempt
    *           counted) or a backoff is running.
    *
-   * failed, waiting, gave_up and starved all mean the day's snapshot is still
+   * failed, waiting, gave_up, sv_pending and starved all mean the day's snapshot is still
    * missing, or its license count when a core row is stored. snapshotStageHealth
    * says how a caller counts each.
    */
-  state: "not_due" | "already" | "written" | "failed" | "waiting" | "gave_up" | "licenses_gave_up" | "starved";
+  state: "not_due" | "already" | "written" | "failed" | "waiting" | "gave_up" | "licenses_gave_up" | "sv_pending" | "starved";
   detail?: string;
 }
 
@@ -250,7 +281,9 @@ export type SnapshotHealth = "healthy" | "failing" | "neutral";
  * the run did. starved is failing too, so a snapshot the shared queue keeps
  * starving pages instead of waiting unseen. waiting is neutral, a backoff
  * after a failure already counted: neither a recovery (it must not reset a
- * failure streak) nor another failure. licenses_gave_up is neutral for the
+ * failure streak) nor another failure. sv_pending is neutral too: a wait for
+ * a Super Validator to write the snapshot, not a failure, and not yet the
+ * day's row. licenses_gave_up is neutral for the
  * same reason: each of its failed license reads was a failing run, so the
  * loss is already counted on the snapshot's latch (at most one page for the
  * day), which it holds as it stands until the next day's stage; the day's
@@ -265,6 +298,7 @@ export function snapshotStageHealth(result: SnapshotStageResult): SnapshotHealth
       return "failing";
     case "waiting":
     case "licenses_gave_up":
+    case "sv_pending":
       return "neutral";
     case "not_due":
     case "already":
@@ -300,6 +334,9 @@ async function saveRetry(store: RecordStore, date: string, now: Date, retry: Sna
  * Any other error is an attempt, recorded on CURSOR_SNAPSHOT, and the day is
  * not read again until SNAPSHOT_RETRY.backoffMs has passed.
  *
+ * Until SNAPSHOT_MIRROR_AFTER_MINUTES the core read asks the Super Validators
+ * alone; none serving it yet is sv_pending, a wait that counts no attempt.
+ *
  * The four core templates are stored first and the ValidatorLicense count is
  * added afterwards, so a failed license read never costs the core series.
  * The same path completes a row stored without licenses by the backfill (it
@@ -328,6 +365,8 @@ export async function runSnapshotStage(deps: {
   const starvedAt = Date.parse(`${today}T00:00:00Z`) + SNAPSHOT_STARVED_AFTER_MINUTES * 60_000;
   const starved = !stored && now.getTime() >= starvedAt;
   const starvedDetail = (why: string) => `still no snapshot for ${date} after ${new Date(starvedAt).toISOString()}: ${why}`;
+  const mirrorAt = Date.parse(`${today}T00:00:00Z`) + SNAPSHOT_MIRROR_AFTER_MINUTES * 60_000;
+  const svOnly = now.getTime() < mirrorAt;
 
   const cursor = await store.getCursor(CURSOR_SNAPSHOT);
   const retry = retryFor(cursor, date);
@@ -345,20 +384,25 @@ export async function runSnapshotStage(deps: {
   let coreStored = false;
   try {
     if (!stored) {
-      stored = await readSnapshot(scan, deps.migrationId, date, { withLicenses: false, deadline });
+      stored = await readSnapshot(scan, deps.migrationId, date, { withLicenses: false, deadline, svOnly });
       await store.upsertSnapshot(stored);
       coreStored = true;
     }
     const validatorLicenses = await readLicenseCount(scan, stored, deadline);
     await store.upsertSnapshot({ ...stored, validator_licenses: validatorLicenses });
     result = coreStored
-      ? { date, state: "written" }
-      : { date, state: "written", detail: "added validator licenses to a row stored without them" };
+      ? { date, state: "written", detail: `from ${stored.source_host}` }
+      : { date, state: "written", detail: `added validator licenses to a row stored without them, from ${stored.source_host}` };
   } catch (err) {
     if (err instanceof ScanBusyError) {
       // Busy in the core read, so the day still has no row.
       if (starved && !coreStored) return { date, state: "starved", detail: starvedDetail(err.message) };
       throw err;
+    }
+    if (err instanceof ScanSvUnservedError) {
+      // Only the core read asks with svOnly, so the day still has no row.
+      const detail = `${err.message}; the Mirror is asked from ${new Date(mirrorAt).toISOString()}`;
+      return starved ? { date, state: "starved", detail: starvedDetail(detail) } : { date, state: "sv_pending", detail };
     }
     const message = err instanceof Error ? err.message : String(err);
     const attempts = (retry?.attempts ?? 0) + 1;

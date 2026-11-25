@@ -12,6 +12,10 @@
  * alarm (health.ts SCAN_SOURCE_HEALTH). On a Super Validator that goes for any
  * answer but a 200: one whose snapshots lag answers 404 for a day another holds.
  * On any other host, what it answered about the question itself ends the call.
+ * A caller can ask the Super Validators alone (ScanRequestInit.svOnly), as the
+ * daily snapshot stage does early in the day (snapshot.ts
+ * SNAPSHOT_MIRROR_AFTER_MINUTES): then a call none of them serves fails
+ * instead of going on to a public host (the Mirror, in the log line).
  *
  * No inline retries: a 429 or a dropped connection opens the shared gate and
  * the next scheduled run tries again. ACS snapshots are read from
@@ -88,6 +92,23 @@ export class ScanShapeError extends Error {
   ) {
     super(`Scan ${host}${path} answered in an unexpected shape: ${detail}`);
     this.name = "ScanShapeError";
+  }
+}
+
+/**
+ * A call asked of the Super Validators only (ScanRequestInit.svOnly) that none
+ * of them served: each refused, failed, timed out or was busy. No public host
+ * was asked, so this is no answer about the question: the caller decides
+ * whether to wait or to ask again with the whole list.
+ */
+export class ScanSvUnservedError extends Error {
+  constructor(
+    public readonly path: string,
+    /** One entry per Super Validator asked, in order: "host (why)". */
+    public readonly tried: readonly string[],
+  ) {
+    super(`No Super Validator served ${path}: ${tried.join(", ")}`);
+    this.name = "ScanSvUnservedError";
   }
 }
 
@@ -188,6 +209,15 @@ export interface ScanRequestInit {
    */
   host?: string;
   /**
+   * Ask only the Super Validators of the Scan host list, in their order, and
+   * never a public host: when none serves the call it fails with
+   * ScanSvUnservedError. A deadline that cuts the list short is still busy
+   * (ScanBusyError, queue), as without it. A list that names no Super
+   * Validator is asked whole, as without it. Ignored with `host`, which
+   * already names the one host.
+   */
+  svOnly?: boolean;
+  /**
    * Epoch ms by which the call must have ended (a run's lock expiry less a
    * margin). A call whose worst case would pass it is refused as busy (queue)
    * before it queues or dials, so a slow queue ends a run's reads instead of
@@ -204,12 +234,16 @@ export function scanCallWorstCaseMs(cls: ScanCallClass): number {
   return scanSlotMaxWaitMs(cls) + TIMEOUT_MS;
 }
 
-function basesFor(pinned: string | undefined): string[] {
+/** The bases a call asks, and whether they are the Super Validators alone (ScanRequestInit.svOnly). */
+function basesFor(pinned: string | undefined, svOnly: boolean): { bases: string[]; svOnly: boolean } {
   const all = scanRecordHosts();
-  if (pinned === undefined) return all;
+  if (pinned === undefined) {
+    const svs = svOnly ? all.filter((b) => isSvScanHost(hostOf(b))) : [];
+    return svs.length > 0 ? { bases: svs, svOnly: true } : { bases: all, svOnly: false };
+  }
   const base = all.find((b) => hostOf(b) === pinned);
   if (base === undefined) throw new Error(`Scan host ${pinned} is not in SCAN_RECORD_HOSTS`);
-  return [base];
+  return { bases: [base], svOnly: false };
 }
 
 /**
@@ -227,6 +261,12 @@ function isHostFailure(err: unknown, host: string): boolean {
 /** Whether that failure says the host is out for everything, not only for this read. */
 function isHostDown(err: unknown): boolean {
   return !(err instanceof ScanHttpError) || err.status === 403 || err.status === 408 || err.status >= 500;
+}
+
+/** One host's line in ScanSvUnservedError: its failure, with the start of what it answered, so a log says why. */
+function triedWords(host: string, err: unknown): string {
+  const said = err instanceof ScanHttpError ? err.detail.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  return `${host} (${failureWords(err)}${said === "" ? "" : `: ${said}`})`;
 }
 
 function failureWords(err: unknown): string {
@@ -284,8 +324,9 @@ export function lastScanSource(): { host: string; at: string } | null {
 }
 
 export async function scanRequest<T>(path: string, init: ScanRequestInit): Promise<{ host: string; body: T }> {
-  const bases = basesFor(init.host);
+  const { bases, svOnly } = basesFor(init.host, init.svOnly === true);
   let lastError: unknown = null;
+  const tried: string[] = [];
   for (let i = 0; i < bases.length; i++) {
     const host = hostOf(bases[i]);
     const next = bases[i + 1] === undefined ? null : hostOf(bases[i + 1]);
@@ -296,6 +337,7 @@ export async function scanRequest<T>(path: string, init: ScanRequestInit): Promi
       await acquireScanSlot(host, init.cls);
     } catch (err) {
       lastError = err;
+      tried.push(triedWords(host, err));
       if (next !== null) console.warn(`[scan-record] ${host} did not serve ${path} (${failureWords(err)}); asking ${next}`);
       continue;
     }
@@ -308,10 +350,15 @@ export async function scanRequest<T>(path: string, init: ScanRequestInit): Promi
       // A 429 also closed every other Super Validator (openScanGate); any other failure closes this one alone.
       if (isSvScanHost(host) && isHostDown(err)) closeSvScanHost(host);
       lastError = err;
+      tried.push(triedWords(host, err));
       if (next !== null) console.warn(`[scan-record] ${host} did not serve ${path} (${failureWords(err)}); asking ${next}`);
     } finally {
       releaseScanSlot(host);
     }
+  }
+  if (svOnly) {
+    console.warn(`[scan-record] no Super Validator served ${path} (${tried.join(", ")}); the Mirror was not asked`);
+    throw new ScanSvUnservedError(path, tried);
   }
   throw lastError instanceof Error ? lastError : new Error(`no Scan host answered ${path}`);
 }
@@ -342,6 +389,8 @@ export interface ScanApi {
    * page on, and reports busy instead of falling back: the templates of one
    * snapshot must all come from the Scan the row names as its source.
    * `deadline` (ScanRequestInit.deadline) is checked before every page.
+   * `svOnly` (ScanRequestInit.svOnly) asks the first page of the Super
+   * Validators alone, and fails with ScanSvUnservedError when none serves it.
    * `endpoint` is the ACS endpoint that answered every page of the read.
    */
   acsSnapshot(
@@ -350,6 +399,7 @@ export interface ScanApi {
     template: string,
     host?: string,
     deadline?: number,
+    svOnly?: boolean,
   ): Promise<{ host: string; endpoint: AcsEndpoint; events: AcsCreatedEvent[] }>;
 }
 
@@ -371,9 +421,10 @@ function keptEndpoint(host: string): AcsEndpoint {
 
 /**
  * The first page of an ACS read, and the endpoint that answered it. The host
- * asked first (the caller's, else the head of SCAN_RECORD_HOSTS) is asked the
- * endpoint it was last switched to, else v2; a fallback to the next host in
- * the list asks the same one. When that endpoint is not served there
+ * asked first (the caller's, else the head of SCAN_RECORD_HOSTS, or its first
+ * Super Validator under svOnly) is asked the endpoint it was last switched
+ * to, else v2; a fallback to the next host in the list asks the same one.
+ * When that endpoint is not served there
  * (acsEndpointAbsent), the same host is asked the other endpoint once, under
  * the same deadline. The switch is stored before that call, in the shared
  * cache that every worker reads, so a call the deadline refuses still
@@ -384,10 +435,13 @@ async function firstAcsPage(
   request: AcsRequest,
   onlyHost: string | undefined,
   deadline: number | undefined,
+  svOnly: boolean,
 ): Promise<AcsAnswer> {
-  const endpoint = keptEndpoint(onlyHost ?? hostOf(scanRecordHosts()[0]));
+  const bases = scanRecordHosts();
+  const first = onlyHost ?? hostOf((svOnly ? bases.find((b) => isSvScanHost(hostOf(b))) : undefined) ?? bases[0]);
+  const endpoint = keptEndpoint(first);
   try {
-    const { host, body } = await scanRequest<AcsPage | null>(endpoint, { method: "POST", cls, host: onlyHost, deadline, body: request });
+    const { host, body } = await scanRequest<AcsPage | null>(endpoint, { method: "POST", cls, host: onlyHost, deadline, svOnly, body: request });
     return { host, endpoint, body };
   } catch (err) {
     if (!acsEndpointAbsent(err)) throw err;
@@ -487,7 +541,7 @@ export function liveScanApi(cls: ScanCallClass): ScanApi {
       return { host, transactions: body.transactions as ScanTransaction[] };
     },
 
-    async acsSnapshot(migrationId, recordTime, template, onlyHost, deadline) {
+    async acsSnapshot(migrationId, recordTime, template, onlyHost, deadline, svOnly) {
       const wantTime = Date.parse(recordTime);
       if (!Number.isFinite(wantTime)) throw new Error(`ACS record time ${recordTime} is not a timestamp`);
       // No record_time_match: "exact" (the default) at the time asked, checked again on every answer below.
@@ -503,7 +557,7 @@ export function liveScanApi(cls: ScanCallClass): ScanApi {
       for (let page = 0; page < ACS_MAX_PAGES; page++) {
         const answer: AcsAnswer =
           pinned === null || after === null
-            ? await firstAcsPage(cls, request, onlyHost, deadline)
+            ? await firstAcsPage(cls, request, onlyHost, deadline, svOnly === true)
             : await laterAcsPage(cls, request, pinned, after, deadline);
         const { host, endpoint } = answer;
         pinned = { host, endpoint };

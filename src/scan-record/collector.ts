@@ -306,7 +306,8 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
 /**
  * How the snapshot stage counts in a run: failing when the stage says so
  * (snapshotStageHealth: failed, gave_up, starved) or threw; neutral when it
- * was deferred, not reached, waiting out a backoff or done with a day whose
+ * was deferred, not reached, waiting out a backoff or for a Super Validator
+ * to serve the snapshot (sv_pending), or done with a day whose
  * core row is stored but whose license count gave up (licenses_gave_up),
  * which neither starts nor ends a failure streak; healthy otherwise.
  */

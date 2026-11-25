@@ -96,6 +96,12 @@ entry ends in `/api/scan`, where its Scan is served
 carries no port. A call asks one host at a time and goes on to the next when
 that host refuses, fails, times out or, on a Super Validator, answers anything
 but a 200 (one whose snapshots lag answers 404 for a day another holds).
+The daily ACS snapshot waits for a Super Validator: until 00:30 UTC
+(`snapshot.ts`: `SNAPSHOT_MIRROR_AFTER_MINUTES`) it is asked of the Super
+Validators in the list alone, since a public host can hold it some minutes
+before they do, and from 00:30 of the whole list, so the day still has its
+row before finalize runs at :35. A list with no Super Validator is asked whole
+at any time.
 Every value names the host that served it, and every host it rests on when
 there are more (`source_host` is then comma separated): the rounds of a day
 read from two hosts, `first_round` and `rounds` with the previous day's

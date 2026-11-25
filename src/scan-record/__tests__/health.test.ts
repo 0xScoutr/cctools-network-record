@@ -44,7 +44,7 @@ import {
   finalizeLockOutcomes,
   finalizeOutcomes,
 } from "../health";
-import type { SnapshotStageResult } from "../snapshot";
+import { SNAPSHOT_MIRROR_AFTER_MINUTES, type SnapshotStageResult } from "../snapshot";
 
 /** A complete run that captured every issuing round. */
 const run = (over: Partial<ForwardResult> = {}): ForwardResult => ({
@@ -134,13 +134,21 @@ describe("collectorOutcomes", () => {
     expect(outcome(run({ snapshot: stage("written") }), "acs-snapshot")).toMatchObject({ ok: true, skipped: false });
   });
 
-  it("counts every snapshot state as snapshotStageHealth does: waiting, deferred and licenses_gave_up are neutral", () => {
+  it("excuses a failed attempt until the stage asks a public host too (SNAPSHOT_MIRROR_AFTER_MINUTES), and counts it from that minute", () => {
+    const failed = run({ ok: false, snapshot: stage("failed") });
+    const mirrorFrom = Date.parse("2026-10-06T00:00:00Z") + SNAPSHOT_MIRROR_AFTER_MINUTES * 60_000;
+    expect(outcome(failed, "acs-snapshot", mirrorFrom - 1).skipped).toBe(true);
+    expect(outcome(failed, "acs-snapshot", mirrorFrom)).toMatchObject({ ok: false, skipped: false });
+  });
+
+  it("counts every snapshot state as snapshotStageHealth does: waiting, deferred, sv_pending and licenses_gave_up are neutral", () => {
     const cases: Array<[SnapshotStageResult["state"], { ok: boolean; skipped: boolean }]> = [
       ["not_due", { ok: true, skipped: false }],
       ["already", { ok: true, skipped: false }],
       ["written", { ok: true, skipped: false }],
       ["waiting", { ok: true, skipped: true }],
       ["licenses_gave_up", { ok: true, skipped: true }],
+      ["sv_pending", { ok: true, skipped: true }],
       ["failed", { ok: false, skipped: false }],
       ["gave_up", { ok: false, skipped: false }],
       ["starved", { ok: false, skipped: false }],

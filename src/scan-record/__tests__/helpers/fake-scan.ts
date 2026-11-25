@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { AcsCreatedEvent } from "../../acs";
 import { parseOpenAndIssuing, type ScanTransaction } from "../../rounds";
 import { ScanBusyError, type ScanCallClass } from "../../scan-budget";
-import { ACS_ENDPOINTS, scanCallWorstCaseMs, type ScanApi } from "../../scan-client";
+import { ACS_ENDPOINTS, ScanSvUnservedError, scanCallWorstCaseMs, type ScanApi } from "../../scan-client";
 
 export const FIXTURES = join(process.cwd(), "src/scan-record/__tests__/fixtures");
 export const loadFixture = (name: string) => JSON.parse(readFileSync(join(FIXTURES, name), "utf-8"));
@@ -32,6 +32,13 @@ export interface FakeScanOptions {
    * days whose rounds advance (and whose round-count gate passes).
    */
   acsRoundOffset?: (recordTime: string) => number;
+  /**
+   * No Super Validator serves the ACS snapshot yet: a call asked with svOnly
+   * is made and fails with ScanSvUnservedError, as the live client does once
+   * every Super Validator refused; one asked without it is served (from the
+   * public host, api.cantonnodes.com, unless `acsHosts` says otherwise).
+   */
+  svUnserved?: boolean;
   /** Thrown by acsSnapshot, for "snapshot not readable yet". */
   acsError?: Error;
   /** Thrown by acsSnapshot for one template only. */
@@ -58,8 +65,10 @@ export interface FakeScanOptions {
 }
 
 /** Serves fixtures the way Scan pages them: updates strictly after the cursor, ascending. */
-export function fakeScan(opts: FakeScanOptions): ScanApi & { calls: string[] } {
+export function fakeScan(opts: FakeScanOptions): ScanApi & { calls: string[]; svOnlyCalls: string[] } {
   const calls: string[] = [];
+  /** The ACS calls asked with svOnly, in the form of `calls`. */
+  const svOnlyCalls: string[] = [];
   const hosts = opts.hosts ?? [HOST, ...Object.values(opts.acsHosts ?? {})];
   const cls = opts.cls ?? "record";
   let clockMs = opts.clock?.startMs ?? 0;
@@ -75,6 +84,7 @@ export function fakeScan(opts: FakeScanOptions): ScanApi & { calls: string[] } {
   };
   return {
     calls,
+    svOnlyCalls,
     cls,
     async migrationId(deadline) {
       refuseLate(deadline);
@@ -97,7 +107,7 @@ export function fakeScan(opts: FakeScanOptions): ScanApi & { calls: string[] } {
         .slice(0, pageSize);
       return { host: HOST, transactions };
     },
-    async acsSnapshot(_migrationId, recordTime, template, onlyHost, deadline) {
+    async acsSnapshot(_migrationId, recordTime, template, onlyHost, deadline, svOnly) {
       // In the live client's order: the host list, the deadline, the gate, then the call.
       if (onlyHost !== undefined && !hosts.includes(onlyHost)) {
         throw new Error(`Scan host ${onlyHost} is not in SCAN_RECORD_HOSTS`);
@@ -111,6 +121,8 @@ export function fakeScan(opts: FakeScanOptions): ScanApi & { calls: string[] } {
         clockMs = slot + opts.clock.callMs;
       }
       guard(`acs ${recordTime} ${template}`);
+      if (svOnly) svOnlyCalls.push(`acs ${recordTime} ${template}`);
+      if (svOnly && opts.svUnserved) throw new ScanSvUnservedError(ACS_ENDPOINTS.v2, ["scan.sv-2.example.invalid (HTTP 404)"]);
       if (opts.acsError) throw opts.acsError;
       if (opts.acsErrors?.[template]) throw opts.acsErrors[template];
       const events = opts.acs?.[template]?.created_events ?? [];

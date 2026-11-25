@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { CURSOR_FORWARD, CURSOR_SNAPSHOT } from "../../open-record/contract";
+import { CURSOR_FORWARD, CURSOR_SNAPSHOT, SETTLE_HOURS } from "../../open-record/contract";
 import { TEMPLATES, type AcsCreatedEvent } from "../acs";
 import { SCAN_BUDGET, ScanBusyError, scanSlotMaxWaitMs, type ScanCallClass } from "../scan-budget";
 import { SCAN_TIMEOUT_MS, ScanHttpError, scanCallWorstCaseMs } from "../scan-client";
 import type { ScanApi } from "../scan-client";
 import {
+  SNAPSHOT_MIRROR_AFTER_MINUTES,
   SNAPSHOT_RETRY,
   licenseReadHeadroomMs,
   readLicenseCount,
@@ -184,7 +185,7 @@ describe("runSnapshotStage", () => {
     expect(await runSnapshotStage({ store, scan, migrationId: 4, now: new Date("2026-10-06T00:10:00Z"), deadline: NO_DEADLINE }))
       .toEqual({ date: "2026-10-05", state: "not_due" });
     expect(await runSnapshotStage({ store, scan, migrationId: 4, now: new Date("2026-10-06T00:20:00Z"), deadline: NO_DEADLINE }))
-      .toEqual({ date: "2026-10-05", state: "written" });
+      .toEqual({ date: "2026-10-05", state: "written", detail: "from api.cantonnodes.com" });
     expect(state.snapshots.get("2026-10-05")?.record_time).toBe("2026-10-06T00:00:00Z");
     expect(await runSnapshotStage({ store, scan, migrationId: 4, now: new Date("2026-10-06T00:25:00Z"), deadline: NO_DEADLINE }))
       .toEqual({ date: "2026-10-05", state: "already" });
@@ -204,7 +205,7 @@ describe("runSnapshotStage", () => {
     state.snapshots.set("2026-10-05", backfilled());
     const scan = fakeScan({ acs });
     expect(await runSnapshotStage({ store, scan, migrationId: 4, now: new Date("2026-10-06T02:10:00Z"), deadline: NO_DEADLINE })).toEqual({
-      date: "2026-10-05", state: "written", detail: "added validator licenses to a row stored without them",
+      date: "2026-10-05", state: "written", detail: "added validator licenses to a row stored without them, from api.cantonnodes.com",
     });
     expect(state.snapshots.get("2026-10-05")).toEqual(backfilled({ validator_licenses: 2 }));
     expect(acsCalls(scan.calls)).toEqual([`acs 2026-10-06T00:00:00Z ${TEMPLATES.validatorLicense}`]);
@@ -286,7 +287,7 @@ describe("runSnapshotStage", () => {
 
     const later = fakeScan({ acs });
     expect(await runSnapshotStage({ store, scan: later, migrationId: 4, now: at("2026-10-06T00:50:00Z"), deadline: NO_DEADLINE })).toEqual({
-      date: "2026-10-05", state: "written", detail: "added validator licenses to a row stored without them",
+      date: "2026-10-05", state: "written", detail: "added validator licenses to a row stored without them, from api.cantonnodes.com",
     });
     expect(acsCalls(later.calls)).toEqual([`acs 2026-10-06T00:00:00Z ${TEMPLATES.validatorLicense}`]);
     expect(state.snapshots.get("2026-10-05")).toEqual(backfilled({ validator_licenses: 2 }));
@@ -314,7 +315,7 @@ describe("runSnapshotStage", () => {
 
     const next = fakeScan({ acs });
     expect(await runSnapshotStage({ store, scan: next, migrationId: 4, now: at("2026-10-07T00:20:00Z"), deadline: NO_DEADLINE }))
-      .toEqual({ date: "2026-10-06", state: "written" });
+      .toEqual({ date: "2026-10-06", state: "written", detail: "from api.cantonnodes.com" });
     expect(state.cursors.get(CURSOR_SNAPSHOT)).toMatchObject({ last_date: "2026-10-06", detail: {} });
     expect(state.cursors.get(CURSOR_SNAPSHOT)?.detail).toEqual({});
   });
@@ -395,7 +396,7 @@ describe("runSnapshotStage", () => {
 
     const next = fakeScan({ acs });
     expect(await runSnapshotStage({ store, scan: next, migrationId: 4, now: at("2026-10-06T00:25:00Z"), deadline: NO_DEADLINE })).toEqual({
-      date: "2026-10-05", state: "written", detail: "added validator licenses to a row stored without them",
+      date: "2026-10-05", state: "written", detail: "added validator licenses to a row stored without them, from api.cantonnodes.com",
     });
   });
 
@@ -408,6 +409,58 @@ describe("runSnapshotStage", () => {
     ).rejects.toBeInstanceOf(ScanBusyError);
     expect(scan.calls).toEqual([]);
     expect(state.snapshots.get("2026-10-05")).toEqual(backfilled());
+  });
+});
+
+describe("runSnapshotStage before SNAPSHOT_MIRROR_AFTER_MINUTES: the Super Validators alone", () => {
+  // 2026-11-17 to 2026-11-22: the 00:15 read left the Super Validator within seconds and stored every snapshot series
+  // from the public host, though a Super Validator held the same snapshot within the hour.
+  const mirrorFrom = new Date(Date.parse("2026-10-06T00:00:00Z") + SNAPSHOT_MIRROR_AFTER_MINUTES * 60_000);
+  const justBefore = new Date(mirrorFrom.getTime() - 1);
+
+  it("asks DsoRules of the Super Validators alone, and waits with no attempt and no row while none serves it", async () => {
+    const { store, state } = memoryStore();
+    for (const now of [at("2026-10-06T00:15:00Z"), at("2026-10-06T00:20:00Z"), justBefore]) {
+      const scan = fakeScan({ acs, svUnserved: true });
+      const r = await runSnapshotStage({ store, scan, migrationId: 4, now, deadline: NO_DEADLINE });
+      expect(r).toMatchObject({ date: "2026-10-05", state: "sv_pending" });
+      expect(r.detail).toContain("No Super Validator served");
+      expect(r.detail).toContain(`the Mirror is asked from ${mirrorFrom.toISOString()}`);
+      expect(snapshotStageHealth(r)).toBe("neutral");
+      expect(scan.svOnlyCalls).toEqual([`acs 2026-10-06T00:00:00Z ${TEMPLATES.dsoRules}`]);
+    }
+    expect(state.snapshots.size).toBe(0);
+    expect(state.cursors.size).toBe(0);
+  });
+
+  it("stores the snapshot of the first Super Validator that serves it, every later template pinned to that host, and names it", async () => {
+    const { store, state } = memoryStore();
+    const SV = "scan.sv-2.global.canton.network.example.invalid";
+    const acsHosts = Object.fromEntries(Object.values(TEMPLATES).map((t) => [t, SV]));
+    const scan = fakeScan({ acs, acsHosts, hosts: [SV, "api.cantonnodes.com"] });
+    expect(await runSnapshotStage({ store, scan, migrationId: 4, now: at("2026-10-06T00:15:00Z"), deadline: NO_DEADLINE }))
+      .toEqual({ date: "2026-10-05", state: "written", detail: `from ${SV}` });
+    expect(scan.svOnlyCalls).toEqual([`acs 2026-10-06T00:00:00Z ${TEMPLATES.dsoRules}`]);
+    expect(acsCalls(scan.calls)).toHaveLength(5);
+    expect(state.snapshots.get("2026-10-05")).toMatchObject({ source_host: SV, validator_licenses: 2 });
+  });
+
+  it("asks the whole list, the public host last, from SNAPSHOT_MIRROR_AFTER_MINUTES, so the day still has its row before finalize", async () => {
+    const { store, state } = memoryStore();
+    const scan = fakeScan({ acs, svUnserved: true });
+    expect(await runSnapshotStage({ store, scan, migrationId: 4, now: mirrorFrom, deadline: NO_DEADLINE }))
+      .toEqual({ date: "2026-10-05", state: "written", detail: "from api.cantonnodes.com" });
+    expect(scan.svOnlyCalls).toEqual([]);
+    expect(state.snapshots.get("2026-10-05")?.source_host).toBe("api.cantonnodes.com");
+  });
+
+  it("asks the public host from a run before the day's first finalize (00:35), with five tries before the 02:35 finalize makes it final", () => {
+    // finalize runs hourly at :35 (README, the schedule the record runs on); its first run past the settle deadline makes D final.
+    const FINALIZE_MINUTE = 35;
+    expect(SNAPSHOT_MIRROR_AFTER_MINUTES + 5).toBeLessThanOrEqual(FINALIZE_MINUTE);
+    const finalAt = SETTLE_HOURS * 60 + FINALIZE_MINUTE;
+    const mirrorAttempts = Math.floor((finalAt - 1 - SNAPSHOT_MIRROR_AFTER_MINUTES) / (SNAPSHOT_RETRY.backoffMs / 60_000)) + 1;
+    expect(mirrorAttempts).toBeGreaterThanOrEqual(5);
   });
 });
 
@@ -500,6 +553,7 @@ const HEALTH_OF: Record<SnapshotStageResult["state"], SnapshotHealth> = {
   starved: "failing",
   waiting: "neutral",
   licenses_gave_up: "neutral",
+  sv_pending: "neutral",
   not_due: "healthy",
   already: "healthy",
   written: "healthy",

@@ -25,6 +25,7 @@ import { ScanBusyError } from "../scan-budget";
 import {
   ScanHttpError,
   ScanShapeError,
+  ScanSvUnservedError,
   ScanTimeoutError,
   lastScanSource,
   liveScanApi,
@@ -45,6 +46,7 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
 const TWO_HOSTS = "https://scan.example.org, https://api.cantonnodes.com";
+const V2_PATH = "/v2/state/acs";
 const FEATURED = "splice-amulet:Splice.Amulet:FeaturedAppRight";
 const AT = "2026-10-06T00:00:00Z";
 const event = (id: string) => ({ contract_id: id, template_id: "x:T", create_arguments: {} });
@@ -316,6 +318,92 @@ describe("scanRequest", () => {
       expect(r.host).toBe(SV_B);
       expect(r.events.map((e) => e.contract_id)).toEqual(["a", "b"]);
       expect(calls.map((c) => new URL(c.url).hostname)).toEqual([SV_A, SV_B, SV_B]);
+    });
+
+    describe("asked of the Super Validators alone (svOnly)", () => {
+      const noSnapshot = () => new Response(`{"error":"Failed to find ACS snapshot for migration id 4 at ${AT}"}`, { status: 404 });
+
+      it("never goes on to the public host when no Super Validator holds the snapshot yet, and says what each answered", async () => {
+        process.env.SCAN_RECORD_HOSTS = SV_LIST;
+        // The public host's page is queued third: read, it would be the snapshot the record stored from 2026-11-17 to 2026-11-22.
+        respond(noSnapshot(), noSnapshot(), v2Page(["mirror"]));
+        const err = await liveScanApi("record").acsSnapshot(4, AT, FEATURED, undefined, undefined, true).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ScanSvUnservedError);
+        expect((err as ScanSvUnservedError).tried).toEqual([
+          `${SV_A} (HTTP 404: {"error":"Failed to find ACS snapshot for migration id 4 at ${AT}"})`,
+          `${SV_B} (HTTP 404: {"error":"Failed to find ACS snapshot for migration id 4 at ${AT}"})`,
+        ]);
+        expect(calls.map((c) => new URL(c.url).hostname)).toEqual([SV_A, SV_B]);
+        // Each answered, so each stays in the rotation for everything else.
+        expect(closeSvScanHost).not.toHaveBeenCalled();
+      });
+
+      it("counts a busy, down or slow Super Validator as not serving too, never the public host", async () => {
+        process.env.SCAN_RECORD_HOSTS = SV_LIST;
+        acquireScanSlot.mockImplementationOnce(async (host: string) => {
+          throw new ScanBusyError(host, "gate");
+        });
+        respond(new DOMException("timed out", "TimeoutError"), v2Page(["mirror"]));
+        const err = await scanRequest(V2_PATH, { method: "POST", body: {}, cls: "record", svOnly: true }).catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ScanSvUnservedError);
+        expect((err as ScanSvUnservedError).tried).toEqual([`${SV_A} (throttled or unreachable)`, `${SV_B} (timeout)`]);
+        expect(calls.map((c) => new URL(c.url).hostname)).toEqual([SV_B]);
+      });
+
+      it("reads the first Super Validator that holds it, and pins the later pages there", async () => {
+        process.env.SCAN_RECORD_HOSTS = SV_LIST;
+        respond(noSnapshot(), v2Page(["a"], "t1"), v2Page(["b"]));
+        const r = await liveScanApi("record").acsSnapshot(4, AT, FEATURED, undefined, undefined, true);
+        expect(r.host).toBe(SV_B);
+        expect(r.events.map((e) => e.contract_id)).toEqual(["a", "b"]);
+        expect(calls.map((c) => new URL(c.url).hostname)).toEqual([SV_A, SV_B, SV_B]);
+      });
+
+      it("is busy, not unserved, when the deadline cuts the list before the next Super Validator", async () => {
+        process.env.SCAN_RECORD_HOSTS = SV_LIST;
+        const T0 = Date.parse("2026-11-24T00:15:05Z");
+        const clock = vi.spyOn(Date, "now").mockReturnValue(T0);
+        try {
+          vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+            calls.push({ url, init });
+            clock.mockReturnValue(T0 + 5_000);
+            return noSnapshot();
+          });
+          const deadline = T0 + scanCallWorstCaseMs("record") + 1_000;
+          const err = await scanRequest(V2_PATH, { method: "POST", body: {}, cls: "record", svOnly: true, deadline }).catch((e: unknown) => e);
+          expect(err).toBeInstanceOf(ScanBusyError);
+          expect(err).not.toBeInstanceOf(ScanSvUnservedError);
+          expect(err).toMatchObject({ host: SV_B, reason: "queue" });
+          expect(calls.map((c) => new URL(c.url).hostname)).toEqual([SV_A]);
+        } finally {
+          clock.mockRestore();
+        }
+      });
+
+      it("asks the endpoint remembered for the first Super Validator, not one remembered for a host svOnly leaves out", async () => {
+        process.env.SCAN_RECORD_HOSTS = `https://mirror.example.invalid, https://${SV_A}/api/scan`;
+        shared.set("scan:acs-endpoint:mirror.example.invalid", "/v0/state/acs");
+        respond(v2Page(["a"]));
+        const r = await liveScanApi("record").acsSnapshot(4, AT, FEATURED, undefined, undefined, true);
+        expect(r).toMatchObject({ host: SV_A, endpoint: "/v2/state/acs" });
+        expect(calls[0].url).toBe(`https://${SV_A}/api/scan/v2/state/acs`);
+      });
+
+      it("asks the whole list when it names no Super Validator: with no Super Validator nothing moves", async () => {
+        process.env.SCAN_RECORD_HOSTS = "https://mirror.example.invalid";
+        respond(v2Page(["m"]));
+        const r = await liveScanApi("record").acsSnapshot(4, AT, FEATURED, undefined, undefined, true);
+        expect(r.host).toBe("mirror.example.invalid");
+      });
+
+      it("still refuses as busy a Super Validator call the deadline cannot cover, before dialling", async () => {
+        process.env.SCAN_RECORD_HOSTS = SV_LIST;
+        respond(v2Page(["a"]));
+        await expect(
+          scanRequest(V2_PATH, { method: "POST", body: {}, cls: "record", svOnly: true, deadline: Date.now() + 1 }),
+        ).rejects.toBeInstanceOf(ScanBusyError);
+        expect(calls).toHaveLength(0);
+      });
     });
 
     it("reports the last host's answer when every host answered 404", async () => {

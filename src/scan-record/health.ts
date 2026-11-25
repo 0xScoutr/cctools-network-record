@@ -21,6 +21,7 @@ import {
 } from "./collector";
 import { ALARM_STATES, dueSeriesOk, type FinalizeResult } from "./finalize";
 import { hostOf, isSvScanHost } from "./scan-budget";
+import { SNAPSHOT_MIRROR_AFTER_MINUTES } from "./snapshot";
 import type { CursorRow } from "./store";
 
 export const COLLECTOR_HEALTH: FeedHealthConfig = {
@@ -130,16 +131,17 @@ export function roundsText(rounds: readonly number[], total: number): string {
 
 function snapshotOutcome(r: ForwardResult, nowMs: number): FeedOutcome {
   const t = new Date(nowMs);
-  // The D+1 00:00Z snapshot may not be readable at 00:15; a failed attempt
-  // before 01:30 is not counted yet. starved and gave_up always are.
-  const grace = t.getUTCHours() < 1 || (t.getUTCHours() === 1 && t.getUTCMinutes() < 30);
+  // The D+1 00:00Z snapshot may not be readable at 00:15; a failed attempt is
+  // not counted before SNAPSHOT_MIRROR_AFTER_MINUTES (00:30 UTC), whatever the
+  // host list. starved and gave_up always are.
+  const grace = t.getUTCHours() * 60 + t.getUTCMinutes() < SNAPSHOT_MIRROR_AFTER_MINUTES;
   const health = forwardSnapshotHealth(r);
   const stage = r.snapshot != null && r.snapshot !== "deferred" ? r.snapshot : null;
   return {
     id: "acs-snapshot",
     label: "Daily ACS snapshot",
     ok: health !== "failing",
-    // Neutral (deferred, waiting, licenses_gave_up, not reached) is no signal:
+    // Neutral (deferred, waiting, sv_pending, licenses_gave_up, not reached) is no signal:
     // the latch keeps its streak, neither counted up nor reset. A license
     // count given up pages through collectorLossAlerts instead, once a day.
     skipped: health === "neutral" || (stage?.state === "failed" && grace),
