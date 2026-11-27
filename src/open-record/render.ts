@@ -100,12 +100,23 @@ function compareText(a: string | null, b: string | null): number {
   return a < b ? -1 : 1;
 }
 
-/** Timestamps as instants (so +00:00 and Z agree), a null last. */
+/**
+ * Timestamps as instants (so +00:00 and Z agree) at whole seconds, the
+ * precision isoZ publishes, a null last. A reader who renders the files again
+ * from the published rows sees only the seconds, so an order taken from the
+ * hidden milliseconds is one that reader cannot rebuild.
+ */
 function compareTime(a: string | null, b: string | null): number {
-  const x = a == null ? Infinity : Date.parse(a);
-  const y = b == null ? Infinity : Date.parse(b);
+  const x = a == null ? Infinity : Math.floor(Date.parse(a) / 1000);
+  const y = b == null ? Infinity : Math.floor(Date.parse(b) / 1000);
   if (Number.isNaN(x) || Number.isNaN(y)) return compareText(a, b);
   return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** A revision's value as revisions.csv prints it, for the same reason. */
+function publishedText(series: SeriesName, text: string | null): string | null {
+  const cell = publishedValue(series, text);
+  return cell == null ? null : String(cell);
 }
 
 /**
@@ -128,9 +139,10 @@ function compareGaps(a: GapRow, b: GapRow): number {
 }
 
 /**
- * Oldest first. Two revisions can share revised_at (one transaction, or the
- * same millisecond), so ties are broken on every rendered field, as in
- * compareGaps: a read order change must not change the bytes.
+ * Oldest first. Two revisions can share revised_at as published (one
+ * transaction, or one second of a backfill), so ties are broken on every
+ * rendered field in its rendered form, as in compareGaps: a read order change
+ * must not change the bytes, and the published rows sort back to their order.
  */
 function compareRevisions(a: RevisionRow, b: RevisionRow): number {
   return (
@@ -138,8 +150,8 @@ function compareRevisions(a: RevisionRow, b: RevisionRow): number {
     compareText(a.date, b.date) ||
     compareText(a.series, b.series) ||
     compareText(a.kind, b.kind) ||
-    compareText(a.old_value, b.old_value) ||
-    compareText(a.new_value, b.new_value) ||
+    compareText(publishedText(a.series, a.old_value), publishedText(b.series, b.old_value)) ||
+    compareText(publishedText(a.series, a.new_value), publishedText(b.series, b.new_value)) ||
     compareText(a.reason, b.reason) ||
     compareText(a.method, b.method)
   );

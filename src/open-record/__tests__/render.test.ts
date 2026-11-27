@@ -219,6 +219,47 @@ describe("values.csv, gaps.csv, revisions.csv", () => {
     ]);
   });
 
+  it("orders revisions inside one second as revisions.csv shows them, not by the hidden milliseconds", () => {
+    // The 24/11 backfill wrote several series of a day inside one second: the
+    // files publish revised_at at whole seconds, so a reader who renders
+    // revisions.csv again from its rows must get the same order.
+    const rows = [
+      revisionRow(D0, "validator_rewards_cc", "2026-11-24T02:02:03.100+00:00"),
+      revisionRow(D0, "sv_rewards_cc", "2026-11-24T02:02:03.900+00:00"),
+      revisionRow(D0, "issuance_cc", "2026-11-24T02:02:02.950+00:00"),
+    ];
+    const fromDb = renderRevisionsCsv(buildModel(fullDay(D0), [], rows)).body;
+    const asPublished = rows.map((r) => ({ ...r, revised_at: `${r.revised_at.slice(0, 19)}Z` }));
+    expect(renderRevisionsCsv(buildModel(fullDay(D0), [], asPublished)).body).toBe(fromDb);
+    expect(fromDb.split("\r\n").slice(1, 4).map((l) => l.split(",")[1])).toEqual(["issuance_cc", "sv_rewards_cc", "validator_rewards_cc"]);
+  });
+
+  it("breaks a revision tie on the value as published, not on the text it was read as", () => {
+    const at = "2026-11-24T02:02:03Z";
+    const short = { ...revisionRow(D0, "app_rewards_cc", at), kind: "correction" as const, old_value: "120", new_value: "9.0000000000" };
+    const long = { ...revisionRow(D0, "app_rewards_cc", at), kind: "correction" as const, old_value: "120.0000000000", new_value: "1.0000000000" };
+    const fromDb = renderRevisionsCsv(buildModel(fullDay(D0), [], [short, long])).body;
+    const asPublished = [{ ...short, old_value: "120.0000000000" }, long];
+    expect(renderRevisionsCsv(buildModel(fullDay(D0), [], asPublished)).body).toBe(fromDb);
+    expect(fromDb.split("\r\n").slice(1, 3).map((l) => l.split(",")[3])).toEqual(["1.0000000000", "9.0000000000"]);
+  });
+
+  it("orders gaps whose times share a second as gaps.csv shows them, not by the hidden milliseconds", () => {
+    const first = gapRow(D0, "supply_cc", { status: "resolved", detected_at: "2026-10-07T00:35:00.900+00:00", resolved_at: "2026-10-07T01:35:00.200+00:00" });
+    const second = gapRow(D0, "supply_cc", { status: "resolved", detected_at: "2026-10-07T00:35:00.100+00:00", resolved_at: "2026-10-07T03:35:00+00:00" });
+    const third = gapRow(D0, "supply_cc", { status: "resolved", detected_at: "2026-10-07T00:35:00.500+00:00", resolved_at: "2026-10-07T01:35:00.700+00:00", reason: "Rounds not captured: 200069" });
+    const rows = [first, second, third];
+    const fromDb = renderGapsCsv(buildModel(fullDay(D0), rows, [])).body;
+    const seconds = (t: string | null) => (t == null ? null : `${t.slice(0, 19)}Z`);
+    const asPublished = rows.map((g) => ({ ...g, detected_at: seconds(g.detected_at) as string, resolved_at: seconds(g.resolved_at) }));
+    expect(renderGapsCsv(buildModel(fullDay(D0), asPublished, [])).body).toBe(fromDb);
+    expect(fromDb.split("\r\n").slice(1, 4).map((l) => l.split(",").slice(3, 7).join(","))).toEqual([
+      "Rounds not captured: 200069,resolved,2026-10-07T00:35:00Z,2026-10-07T01:35:00Z",
+      "Rounds not captured: 200070,resolved,2026-10-07T00:35:00Z,2026-10-07T01:35:00Z",
+      "Rounds not captured: 200070,resolved,2026-10-07T00:35:00Z,2026-10-07T03:35:00Z",
+    ]);
+  });
+
   it("ignores stray rows before the first published date", () => {
     expect(buildModel([vrow("2026-03-20", "rounds", "140")], [], []).dates).toEqual([]);
   });
