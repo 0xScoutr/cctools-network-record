@@ -209,7 +209,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
         `Data and this text: ${LICENSE.title} (${LICENSE.path}). Attribution: ${ATTRIBUTION}.`,
         licenseScopeFor(hostList),
         "These daily files are permanently free and keyless. Paid products are sold on freshness, granularity and support, never on access to the daily facts.",
-        "Please cache: the files change at most hourly. Intraday and per-round data are in the keyed API.",
+        "Please cache: the files change at most hourly. Per-round data is keyless too: each round's StartIssuing split, which a day's issuance and coupon series sum from first_round to last_round, is at https://api.cctools.network/api/open/network-history/v1/round-issuance.csv, and the Super Validators' CIP-0104 round totals at https://api.cctools.network/api/open/network-history/v1/rounds.csv. Only intraday data is in the keyed API.",
         TRADEMARK_NOTICE,
       ],
     },

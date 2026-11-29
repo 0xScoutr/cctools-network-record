@@ -102,6 +102,15 @@ describe("methodology.json, the Methodology page content source", () => {
     expect(table.rows[0][6]).toBe("scan-1");
   });
 
+  // Port of the deployment's RFP 20 change (29/11/2026): per-round data is keyless, and only intraday data stays keyed.
+  it("points per-round data to the keyless network-history files and keeps only intraday data keyed", () => {
+    const downloads: string = doc.sections.find((s: { id: string }) => s.id === "downloads").paragraphs.join("\n");
+    expect(downloads).not.toMatch(/per-round data (is|are) in the keyed API/i);
+    expect(downloads).toContain("Only intraday data is in the keyed API.");
+    const named = [...downloads.matchAll(/https:\/\/api\.cctools\.network\/api\/open\/network-history\/v1\/([\w-]+\.(?:csv|json))/g)].map((m) => m[1]);
+    expect(named).toEqual(["round-issuance.csv", "rounds.csv"]);
+  });
+
   it("states the same freshness targets as status.json", () => {
     expect(text).toContain(`provisional by ${FRESHNESS.provisional_by} and final by ${FRESHNESS.final_by}`);
     expect(text).toContain("provisional by D+1 01:00 UTC and final by D+1 03:00 UTC");
