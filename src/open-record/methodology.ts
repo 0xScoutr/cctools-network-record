@@ -196,7 +196,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
       paragraphs: [
         "A final value changes only as a logged revision: backfill (empty to value), correction (a new value, with its source host and as-of time), withdrawal (value to empty, with a new gap) or method (a new value recomputed under a new method version). A recomputation that gives the same value is not a revision: the value keeps its revision number, source host and as-of time. The database enforces this.",
         "A withdrawn value stays empty until a correction restores it: the daily jobs never put a withdrawn number back.",
-        "Method versions: scan-1 (forward StartIssuing capture and the D+1 00:00Z ACS snapshot); scan-rt-1 (reserved for the archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards collected rather than issued, so nothing from it is published).",
+        "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the D+1 00:00Z ACS snapshot); scan-rt-1 (reserved for the archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards collected rather than issued, so nothing from it is published).",
         `Backfill before the first public release (${RECORD_RELEASE_LABEL}) is part of release 0; revision counters start at 0 on release day.`,
       ],
     },
@@ -209,7 +209,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
         `Data and this text: ${LICENSE.title} (${LICENSE.path}). Attribution: ${ATTRIBUTION}.`,
         licenseScopeFor(hostList),
         "These daily files are permanently free and keyless. Paid products are sold on freshness, granularity and support, never on access to the daily facts.",
-        "Please cache: the files change at most hourly. Per-round data is keyless too: each round's StartIssuing split, which a day's issuance and coupon series sum from first_round to last_round, is at https://api.cctools.network/api/open/network-history/v1/round-issuance.csv, and the Super Validators' CIP-0104 round totals at https://api.cctools.network/api/open/network-history/v1/rounds.csv. Only intraday data is in the keyed API.",
+        "Please cache: the files change at most hourly. The record's per-round inputs are keyless too: each round's StartIssuing split, which a day's issuance and coupon series sum from first_round to last_round, is at https://api.cctools.network/api/open/network-history/v1/round-issuance.csv, and the Super Validators' CIP-0104 round totals, for the rounds their Scans still held when read, at https://api.cctools.network/api/open/network-history/v1/rounds.csv. Of the record's data, only intraday readings are in the keyed API alone.",
         TRADEMARK_NOTICE,
       ],
     },
@@ -236,8 +236,8 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
       paragraphs: [
         "The reference price is the Super Validators' voted price, not a market price.",
         "Issuance is what the rounds schedule, not minted supply: unclaimed rewards are not minted and some shares are minted only when claimed, so net supply change can be negative or larger than a day's issuance.",
-        "Burn is not in schema 1.0.0; it arrives as a new column when measured. Transaction counts stay out of the record: counting all synchronizer transactions depends on Mediator metadata (see What each series depends on).",
-        "Reward coupon totals start with the forward collector: the round-totals archive does not carry them, so earlier days are empty (not collected) until the update-stream backfill. A coupon total is a sum of coupon amounts, not a count of apps, validators or transactions.",
+        "Burn is not in schema 1.0.0: the CC burned on traffic each day is measured from the daily ACS snapshots at https://api.cctools.network/api/open/network-history/v1/daily.csv and joins the record as a new column. Transaction counts stay out of the record: counting all synchronizer transactions depends on Mediator metadata (see What each series depends on).",
+        "Reward coupon totals before the forward collector's first full day were read back from the StartIssuing exercises in Scan's update history on 2026-11-24, since the round-totals archive does not carry them. A coupon total is a sum of coupon amounts, not a count of apps, validators or transactions.",
         `${mirror ? "Single operator until a second Super Validator source is added." : "No value is cross-checked against a second operator."} App rewards and app reward coupons change method when the network switches reward versions (CIP-104).`,
       ],
     },

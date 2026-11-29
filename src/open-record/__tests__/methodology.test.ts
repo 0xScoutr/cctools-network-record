@@ -106,7 +106,7 @@ describe("methodology.json, the Methodology page content source", () => {
   it("points per-round data to the keyless network-history files and keeps only intraday data keyed", () => {
     const downloads: string = doc.sections.find((s: { id: string }) => s.id === "downloads").paragraphs.join("\n");
     expect(downloads).not.toMatch(/per-round data (is|are) in the keyed API/i);
-    expect(downloads).toContain("Only intraday data is in the keyed API.");
+    expect(downloads).toContain("Of the record's data, only intraday readings are in the keyed API alone.");
     const named = [...downloads.matchAll(/https:\/\/api\.cctools\.network\/api\/open\/network-history\/v1\/([\w-]+\.(?:csv|json))/g)].map((m) => m[1]);
     expect(named).toEqual(["round-issuance.csv", "rounds.csv"]);
   });
@@ -128,7 +128,8 @@ describe("methodology.json, the Methodology page content source", () => {
     const classes = doc.sections.find((s: { id: string }) => s.id === "data-classes").table;
     expect(classes.rows[0][0]).toContain("reward coupon totals");
     const limitations = JSON.stringify(doc.sections.find((s: { id: string }) => s.id === "limitations"));
-    expect(limitations).toContain("Reward coupon totals start with the forward collector");
+    expect(limitations).toContain("Reward coupon totals before the forward collector's first full day were read back from the StartIssuing exercises in Scan's update history on 2026-11-24");
+    expect(limitations).not.toContain("until the update-stream backfill");
   });
 
   it("carries the full data-classes table, with the excluded metadata-dependent row", () => {
@@ -141,7 +142,8 @@ describe("methodology.json, the Methodology page content source", () => {
     const revisions = doc.sections.find((s: { id: string }) => s.id === "revisions");
     const line = revisions.paragraphs.find((p: string) => p.startsWith("Method versions"));
     expect(line).toBe(
-      "Method versions: scan-1 (forward StartIssuing capture and the D+1 00:00Z ACS snapshot); scan-rt-1 (reserved for the " +
+      "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the D+1 " +
+        "00:00Z ACS snapshot); scan-rt-1 (reserved for the " +
         "archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor " +
         "validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards " +
         "collected rather than issued, so nothing from it is published).",

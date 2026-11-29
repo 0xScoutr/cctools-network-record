@@ -155,9 +155,9 @@ export const SERIES = [
   { name: "validator_licenses", kind: "count", unit: "contracts", title: "Validator licenses",
     description: "Active ValidatorLicense contracts in the ACS snapshot at D+1 00:00:00Z. A new series: not the validator_count of Loop Data (formerly Lighthouse), by Five North." },
   { name: "app_reward_coupons", kind: "decimal", unit: "coupons", title: "App reward coupons",
-    description: "Featured-app reward coupons of the day's rounds: the sum of totalFeaturedAppRewardCoupons in each round's AmuletRules_MiningRound_StartIssuing summary. app_rewards_cc is each round's total times its issuancePerFeaturedAppRewardCoupon. A sum of coupon amounts, not a count of apps or transactions. Empty, as not collected, before the forward collector's first full day; the update-stream backfill is planned." },
+    description: "Featured-app reward coupons of the day's rounds: the sum of totalFeaturedAppRewardCoupons in each round's AmuletRules_MiningRound_StartIssuing summary. app_rewards_cc is each round's total times its issuancePerFeaturedAppRewardCoupon. A sum of coupon amounts, not a count of apps or transactions. Before the forward collector's first full day, read back from the StartIssuing exercises in Scan's update history on 2026-11-24." },
   { name: "validator_reward_coupons", kind: "decimal", unit: "coupons", title: "Validator reward coupons",
-    description: "Validator reward coupons of the day's rounds: the sum of totalValidatorRewardCoupons in each round's AmuletRules_MiningRound_StartIssuing summary. validator_rewards_cc is each round's total times its issuancePerValidatorRewardCoupon. A sum of coupon amounts, not a count of validators. Empty, as not collected, before the forward collector's first full day; the update-stream backfill is planned." },
+    description: "Validator reward coupons of the day's rounds: the sum of totalValidatorRewardCoupons in each round's AmuletRules_MiningRound_StartIssuing summary. validator_rewards_cc is each round's total times its issuancePerValidatorRewardCoupon. A sum of coupon amounts, not a count of validators. Before the forward collector's first full day, read back from the StartIssuing exercises in Scan's update history on 2026-11-24." },
 ] as const satisfies readonly SeriesDef[];
 
 export type SeriesName = (typeof SERIES)[number]["name"];
