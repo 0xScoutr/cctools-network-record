@@ -6,6 +6,7 @@ import {
   categoryAmounts,
   checkRoundIssuance,
   couponTotals,
+  featuredAssetRewards,
   findStartIssuing,
   parseOpenAndIssuing,
   type ScanTransaction,
@@ -71,6 +72,61 @@ describe("findStartIssuing", () => {
     expect(findStartIssuing(txs(), { round: 114513 })?.updateId).toBe("1220f8518aa9");
     expect(findStartIssuing(txs(), { round: 999 })).toBeNull();
     expect(findStartIssuing(txs(), { contractId: "nope" })).toBeNull();
+  });
+});
+
+/**
+ * splice-amulet 0.1.25 (Splice 0.10.x, MainNet from 2026-12-01 14:00 UTC) adds Optionals to the StartIssuing summary
+ * (Issuance.daml OpenMiningRoundSummary: optIssuancePerFeaturedAppRewardCoupon, optUnclaimedAppRewards,
+ * optTotalFeaturedAssetRewardCoupons, optIssuancePerFeaturedAssetRewardCoupon) and to the IssuingMiningRound
+ * (Round.daml: optIssuancePerFeaturedAssetRewardCoupon). Round 114513's real transaction with them as a dry run would
+ * send them: the off-ledger rate equal to the round's own, no featured-asset coupons, and optUnclaimedAppRewards not
+ * sent (null in compact_json).
+ */
+function startIssuingWith010Fields(): ScanTransaction[] {
+  const all = txs();
+  for (const tx of all) {
+    for (const ev of Object.values(tx.events_by_id)) {
+      if (ev.event_type === "exercised_event" && ev.choice === "AmuletRules_MiningRound_StartIssuing") {
+        Object.assign((ev.choice_argument as { summary: Record<string, unknown> }).summary, {
+          optIssuancePerFeaturedAppRewardCoupon: "0.5506383526",
+          optUnclaimedAppRewards: null,
+          optTotalFeaturedAssetRewardCoupons: "0.0000000000",
+          optIssuancePerFeaturedAssetRewardCoupon: "0.0000000000",
+        });
+      }
+      if (ev.event_type === "created_event" && String(ev.template_id).endsWith(":Splice.Round:IssuingMiningRound")) {
+        (ev.create_arguments as Record<string, unknown>).optIssuancePerFeaturedAssetRewardCoupon = "0.0000000000";
+      }
+    }
+  }
+  return all;
+}
+
+describe("findStartIssuing on the Splice 0.10.x models", () => {
+  it("keeps the CIP-0104 fields the SVs sent and leaves a null one off", () => {
+    const c = findStartIssuing(startIssuingWith010Fields(), { round: 114513 })!;
+    expect(c.summary).toEqual({
+      featuredAppCoupons: "203513.6207535227",
+      unfeaturedAppCoupons: "0E-10",
+      validatorCoupons: "66903.7706586005",
+      svRewardWeight: "3746500",
+      validatorFaucetCoupons: "0",
+      offLedgerFeaturedAppRate: "0.5506383526",
+      featuredAssetCoupons: "0.0000000000",
+    });
+    expect(c.rates.featuredAsset).toBe("0.0000000000");
+    expect(format(featuredAssetRewards(c)!)).toBe("0.0000000000");
+    // The seven categories are priced exactly as before.
+    const before = findStartIssuing(txs(), { round: 114513 })!;
+    expect(categoryAmounts(c)).toEqual(categoryAmounts(before));
+  });
+
+  it("prices featured-asset rewards as coupons x rate, and none for a round of the older models", () => {
+    expect(featuredAssetRewards(findStartIssuing(txs(), { round: 114513 })!)).toBeNull();
+    const split = findStartIssuing(txs(), { round: 114513 })!;
+    const withAssets = { ...split, summary: { ...split.summary, featuredAssetCoupons: "1200.5" }, rates: { ...split.rates, featuredAsset: "0.25" } };
+    expect(format(featuredAssetRewards(withAssets)!)).toBe("300.1250000000");
   });
 });
 

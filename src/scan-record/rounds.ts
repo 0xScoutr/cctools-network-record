@@ -70,6 +70,16 @@ export interface StartIssuingCapture {
     validatorCoupons: string;
     svRewardWeight: string;
     validatorFaucetCoupons: string;
+    /**
+     * The CIP-0104 fields splice-amulet 0.1.25 (Splice 0.10.x, MainNet from 2026-12-01 14:00 UTC) adds to the
+     * OpenMiningRoundSummary, each kept only when the SVs sent it (Issuance.daml). The off-ledger featured-app rate
+     * and unclaimed app rewards replace StartIssuing's own values (AmuletRules.daml 601-606, 626-628), so they are
+     * already what rates.featuredApp and the UnclaimedReward amount hold; they are kept as sent. The featured-asset
+     * coupon total, times rates.featuredAsset, is in no category of the record yet (featuredAssetRewards).
+     */
+    offLedgerFeaturedAppRate?: string;
+    offLedgerUnclaimedAppRewards?: string;
+    featuredAssetCoupons?: string;
   };
   rates: {
     featuredApp: string;
@@ -77,6 +87,8 @@ export interface StartIssuingCapture {
     validator: string;
     sv: string;
     validatorFaucet: string;
+    /** IssuingMiningRound.optIssuancePerFeaturedAssetRewardCoupon (Round.daml, 0.1.25), kept only when set. */
+    featuredAsset?: string;
   };
   unclaimed: string;
   devFund: string;
@@ -167,6 +179,10 @@ export function findStartIssuing(
       const amountOf = (name: string) =>
         text(children.find((c) => entity(c.template_id) === name)?.create_arguments?.amount, "0") as string;
 
+      // An Optional the SVs did not send is null in compact_json: such a field is left off, so an older round's
+      // capture is the same object as before 0.10.x.
+      const optional = (value: unknown, key: string) => (typeof value === "string" ? { [key]: value } : {});
+
       return {
         round,
         updateId: tx.update_id,
@@ -179,6 +195,9 @@ export function findStartIssuing(
           validatorCoupons: text(summary.totalValidatorRewardCoupons, "0") as string,
           svRewardWeight: text(summary.totalSvRewardWeight, "0") as string,
           validatorFaucetCoupons: text(summary.optTotalValidatorFaucetCoupons, "0") as string,
+          ...optional(summary.optIssuancePerFeaturedAppRewardCoupon, "offLedgerFeaturedAppRate"),
+          ...optional(summary.optUnclaimedAppRewards, "offLedgerUnclaimedAppRewards"),
+          ...optional(summary.optTotalFeaturedAssetRewardCoupons, "featuredAssetCoupons"),
         },
         rates: {
           featuredApp: text(rates.issuancePerFeaturedAppRewardCoupon, "0") as string,
@@ -186,6 +205,7 @@ export function findStartIssuing(
           validator: text(rates.issuancePerValidatorRewardCoupon, "0") as string,
           sv: text(rates.issuancePerSvRewardCoupon, "0") as string,
           validatorFaucet: text(rates.optIssuancePerValidatorFaucetCoupon, "0") as string,
+          ...optional(rates.optIssuancePerFeaturedAssetRewardCoupon, "featuredAsset"),
         },
         unclaimed: amountOf("Splice.Amulet:UnclaimedReward"),
         devFund: amountOf("Splice.Amulet:UnclaimedDevelopmentFundCoupon"),
@@ -193,6 +213,19 @@ export function findStartIssuing(
     }
   }
   return null;
+}
+
+/**
+ * The CIP-0104 featured-asset rewards of a round (Splice 0.10.x): its StartIssuing's optTotalFeaturedAssetRewardCoupons
+ * times the IssuingMiningRound's optIssuancePerFeaturedAssetRewardCoupon, in CC; null when the round carries neither
+ * (every round before the 0.10.x models, and a dry run that sends none). No category of the record holds this amount
+ * yet, so a round where it is above zero is held whatever its gate says (day-values.ts roundGate).
+ */
+export function featuredAssetRewards(split: Pick<StartIssuingCapture, "summary" | "rates">): Dec | null {
+  const coupons = split.summary.featuredAssetCoupons;
+  const rate = split.rates.featuredAsset;
+  if (coupons === undefined && rate === undefined) return null;
+  return mul(dec(coupons ?? "0"), dec(rate ?? "0"));
 }
 
 export function categoryAmounts(

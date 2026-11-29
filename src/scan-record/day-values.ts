@@ -25,7 +25,7 @@ import {
 } from "../open-record/contract";
 import { ROUND_TOTALS_SERIES, type RoundTotalsVerification } from "./config";
 import { add, dec, format, type Dec } from "./decimal";
-import { checkRoundIssuance, couponTotals, type IssuanceConfig } from "./rounds";
+import { checkRoundIssuance, couponTotals, featuredAssetRewards, type IssuanceConfig } from "./rounds";
 import type { RoundRow, SnapshotRow } from "./store";
 
 export const GATES = { minRounds: 120, maxRounds: 160, maxCountChange: 0.2 } as const;
@@ -241,7 +241,20 @@ function roundGate(row: RoundRow, rows: RoundRow[]): string | null {
   if (!cfg) return `round ${row.round} has no issuance config`;
   const cats = Object.fromEntries(ISSUANCE_CATEGORIES.map((k) => [k, dec(row[k] as string)])) as Record<IssuanceCategory, Dec>;
   const check = checkRoundIssuance(cats, row.split.summary, cfg.config, cfg.tick);
-  return check.ok ? null : `round ${row.round} issuance is off by ${format(check.diff)} CC (tolerance ${format(check.tolerance)})`;
+  // Splice 0.10.x (CIP-0104): featured-asset rewards are minted in no category of the record yet, so a round with
+  // any is held even when its sum passes: its categories would leave that amount out without a word.
+  // Coupons with no rate to price them (IssuingMiningRound copies the summary's rate, AmuletRules.daml 632) are held
+  // too: their amount is unknown.
+  const asset = featuredAssetRewards(row.split);
+  const unpriced = row.split.rates.featuredAsset === undefined && dec(row.split.summary.featuredAssetCoupons ?? "0") > ZERO;
+  const assetNote = unpriced
+    ? `round ${row.round} has ${row.split.summary.featuredAssetCoupons} featured-asset coupons (CIP-0104) and no rate to price them`
+    : asset !== null && asset > ZERO
+      ? `round ${row.round} mints ${format(asset)} CC of featured-asset rewards (CIP-0104), which no category of the record holds yet`
+      : null;
+  if (check.ok) return assetNote;
+  const offBy = `round ${row.round} issuance is off by ${format(check.diff)} CC (tolerance ${format(check.tolerance)})`;
+  return assetNote ? `${offBy}; ${assetNote}` : offBy;
 }
 
 /** `boundaryReason` names the edges of a forward range nothing confirms: the sums may lack a round, so none is published. */

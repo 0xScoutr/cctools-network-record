@@ -402,6 +402,50 @@ describe("computeDay gaps and gates", () => {
     }
   });
 
+  // Splice 0.10.x (CIP-0104): a round can mint featured-asset rewards, its StartIssuing's
+  // optTotalFeaturedAssetRewardCoupons times its IssuingMiningRound's optIssuancePerFeaturedAssetRewardCoupon, which
+  // no category of the record holds yet.
+  const withAssets = (r: RoundRow, coupons: string, rate: string): RoundRow => ({
+    ...r,
+    split: { ...r.split!, summary: { ...r.split!.summary, featuredAssetCoupons: coupons }, rates: { ...r.split!.rates, featuredAsset: rate } },
+  });
+
+  it("holds a round that mints featured-asset rewards even when its sum passes, and names the amount", () => {
+    const rounds = dayOfRounds(DATE, 200001);
+    rounds[20] = withAssets(rounds[20], "1200.5", "0.25");
+    const r = computeDay(inputs({ roundsInRange: rounds, startedInDay: rounds }));
+    expect(r.series.app_rewards_cc.gap?.reason_code).toBe("sanity_gate_failed");
+    expect(r.series.issuance_cc.hold).toContain("round 200021 mints 300.1250000000 CC of featured-asset rewards (CIP-0104)");
+    expect(r.series.issuance_cc.hold).not.toContain("off by");
+  });
+
+  it("adds no featured-asset note for zero rewards, so a misread split is held as off, never blamed on CIP-0104", () => {
+    const rounds = dayOfRounds(DATE, 200001);
+    rounds[10] = { ...withAssets(rounds[10], "0.0000000000", "0.0000000000"), unclaimed_rewards_cc: "0" };
+    rounds[20] = withAssets(rounds[20], "0.0000000000", "0.0000000000");
+    const r = computeDay(inputs({ roundsInRange: rounds, startedInDay: rounds }));
+    expect(r.series.issuance_cc.hold).toContain("round 200011 issuance is off by");
+    expect(r.series.issuance_cc.hold).not.toContain("featured-asset");
+    expect(r.series.issuance_cc.hold).not.toContain("200021");
+  });
+
+  it("holds a round with featured-asset coupons and no rate to price them", () => {
+    const rounds = dayOfRounds(DATE, 200001);
+    const split = rounds[30].split!;
+    rounds[30] = { ...rounds[30], split: { ...split, summary: { ...split.summary, featuredAssetCoupons: "75.5" } } };
+    const r = computeDay(inputs({ roundsInRange: rounds, startedInDay: rounds }));
+    expect(r.series.app_rewards_cc.gap?.reason_code).toBe("sanity_gate_failed");
+    expect(r.series.issuance_cc.hold).toContain("round 200031 has 75.5 featured-asset coupons (CIP-0104) and no rate to price them");
+  });
+
+  it("says both when a round that mints featured-asset rewards also fails its sum", () => {
+    const rounds = dayOfRounds(DATE, 200001);
+    rounds[10] = { ...withAssets(rounds[10], "8", "0.5"), unclaimed_rewards_cc: "0" };
+    const hold = computeDay(inputs({ roundsInRange: rounds, startedInDay: rounds })).series.issuance_cc.hold;
+    expect(hold).toContain("round 200011 issuance is off by");
+    expect(hold).toContain("round 200011 mints 4.0000000000 CC of featured-asset rewards (CIP-0104)");
+  });
+
   it("holds a frozen supply and a count that jumps", () => {
     const frozen = computeDay(inputs({ prevSupply: { value: SUPPLY_END, source_host: HOST } }));
     expect(frozen.series.supply_cc.hold).toContain("unchanged");
