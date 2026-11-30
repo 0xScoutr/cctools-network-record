@@ -288,6 +288,26 @@ describe("scanRequest", () => {
       expect(openScanGate).not.toHaveBeenCalled();
     });
 
+    // A participant-id lookup for one party can get a 5xx about that party; it must not close the
+    // Super Validator for every other caller. A dropped connection still does.
+    it("never closes a Super Validator on an HTTP answer to a call that keeps it, and still does on a dropped connection", async () => {
+      process.env.SCAN_RECORD_HOSTS = SV_LIST;
+      const path = "/v0/domains/global-domain%3A%3A1220aa/parties/supa1%3A%3A1220bb/participant-id";
+      respond(new Response("cannot place the party", { status: 500 }));
+      await expect(scanRequest(path, { method: "GET", cls: "user", host: SV_A, keepHostOnHttpError: true })).rejects.toMatchObject({ status: 500 });
+      expect(closeSvScanHost).not.toHaveBeenCalled();
+
+      respond(new TypeError("fetch failed"));
+      await expect(scanRequest(path, { method: "GET", cls: "user", host: SV_A, keepHostOnHttpError: true })).rejects.toBeInstanceOf(ScanBusyError);
+      expect(closeSvScanHost).toHaveBeenCalledWith(SV_A);
+
+      // Without it, a 5xx closes the host as before.
+      closeSvScanHost.mockClear();
+      respond(new Response("down", { status: 503 }));
+      await expect(scanRequest("/v0/dso", { method: "GET", cls: "user", host: SV_A })).rejects.toMatchObject({ status: 503 });
+      expect(closeSvScanHost).toHaveBeenCalledWith(SV_A);
+    });
+
     it("stops dialling Super Validators at the first 429, and goes to the public host", async () => {
       process.env.SCAN_RECORD_HOSTS = SV_LIST;
       // What the real budget does once the gate is open: every Super Validator refuses.

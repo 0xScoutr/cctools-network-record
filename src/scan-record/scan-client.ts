@@ -224,6 +224,13 @@ export interface ScanRequestInit {
    * running it past its lock.
    */
   deadline?: number;
+  /**
+   * An answer with an HTTP status never closes the Super Validator (closeSvScanHost): for a lookup whose error status
+   * can be about the question asked, such as one party's participant-id lookup, where a 5xx for a party Scan cannot place
+   * would otherwise close that host for every caller. A timeout or a dropped connection still closes it, and a 429
+   * still opens the gate.
+   */
+  keepHostOnHttpError?: boolean;
 }
 
 /**
@@ -348,7 +355,7 @@ export async function scanRequest<T>(path: string, init: ScanRequestInit): Promi
     } catch (err) {
       if (!isHostFailure(err, host)) throw err;
       // A 429 also closed every other Super Validator (openScanGate); any other failure closes this one alone.
-      if (isSvScanHost(host) && isHostDown(err)) closeSvScanHost(host);
+      if (isSvScanHost(host) && isHostDown(err) && !(init.keepHostOnHttpError && err instanceof ScanHttpError)) closeSvScanHost(host);
       lastError = err;
       tried.push(triedWords(host, err));
       if (next !== null) console.warn(`[scan-record] ${host} did not serve ${path} (${failureWords(err)}); asking ${next}`);
