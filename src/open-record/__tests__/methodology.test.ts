@@ -142,8 +142,8 @@ describe("methodology.json, the Methodology page content source", () => {
     const revisions = doc.sections.find((s: { id: string }) => s.id === "revisions");
     const line = revisions.paragraphs.find((p: string) => p.startsWith("Method versions"));
     expect(line).toBe(
-      "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the D+1 " +
-        "00:00Z ACS snapshot, whose Amulet and LockedAmulet total is the registry's supply); scan-rt-1 (reserved for the " +
+      "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the end-of-day (D+1 " +
+        "00:00Z) ACS snapshot, whose sum of the initialAmount of every DSO-signed Amulet and LockedAmulet is the registry's supply); scan-rt-1 (reserved for the " +
         "archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor " +
         "validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards " +
         "collected rather than issued, so nothing from it is published).",
@@ -155,11 +155,13 @@ describe("methodology.json, the Methodology page content source", () => {
   it("says where supply before 2026-09-02 comes from: the same snapshot summed, checked against the registry", () => {
     const daily = doc.sections.find((s: { id: string }) => s.id === "daily-record");
     const row = daily.table.rows.find((r: string[]) => r[0] === "supply_cc");
-    expect(row[2]).toContain("Before 2026-09-02, the first day with that reading, the same figure summed from the ACS snapshot");
-    expect(row[3]).toBe("GET /registry/metadata/v1/instruments, totalSupply; before 2026-09-02, POST /v2/state/acs, Amulet and LockedAmulet initialAmount summed");
+    expect(row[2]).toContain("Before 2026-09-02, the first day with that reading, the same figure summed from the end-of-day (D+1 00:00Z) ACS snapshot as the registry sums it: the initialAmount of every DSO-signed Amulet and LockedAmulet.");
+    expect(row[3]).toBe("GET /registry/metadata/v1/instruments, totalSupply; before 2026-09-02, POST /v2/state/acs, the initialAmount of every DSO-signed Amulet and LockedAmulet in the end-of-day (D+1 00:00Z) ACS snapshot, summed");
+    const classes = doc.sections.find((s: { id: string }) => s.id === "data-classes");
+    expect(classes.table.rows.find((r: string[]) => r[0] === "Supply")[1]).toContain("only the sums are kept, nothing per party");
     const limits = doc.sections.find((s: { id: string }) => s.id === "limitations");
     expect(limits.paragraphs).toContain(
-      "Supply before 2026-09-02 is summed from each day's D+1 00:00Z ACS snapshot, since the registry serves only its current reading; those days are published only once the sum equals the registry's own reading, to all 10 places, on days that have both.",
+      "Supply before 2026-09-02 is summed from each day's end-of-day (D+1 00:00Z) ACS snapshot, the initialAmount of every DSO-signed Amulet and LockedAmulet, since the registry serves only its current reading; those days are published only once the sums for 2026-09-02 and 2026-09-03 equal the registry's own readings of those days, to all 10 places.",
     );
   });
 

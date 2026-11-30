@@ -125,7 +125,7 @@ export const SERIES = [
   { name: "rounds", kind: "count", unit: "rounds", title: "Rounds",
     description: "Number of rounds assigned to the day, last_round - first_round + 1, checked for contiguity with the previous day." },
   { name: "supply_cc", kind: "decimal", unit: "CC", title: "Supply",
-    description: "Total Canton Coin supply at the end of the day (D+1 00:00:00Z): the Scan token registry's totalSupply whose totalSupplyAsOf is that instant. Before 2026-09-02, the first day with that reading, the same figure summed from the ACS snapshot at that instant as the registry sums it: the initialAmount of every Amulet and LockedAmulet the DSO signs." },
+    description: "Total Canton Coin supply at the end of the day (D+1 00:00:00Z): the Scan token registry's totalSupply whose totalSupplyAsOf is that instant. Before 2026-09-02, the first day with that reading, the same figure summed from the end-of-day (D+1 00:00Z) ACS snapshot as the registry sums it: the initialAmount of every DSO-signed Amulet and LockedAmulet." },
   { name: "net_supply_change_cc", kind: "decimal", unit: "CC", title: "Net supply change",
     description: "supply_cc(D) - supply_cc(D-1). Not issuance minus burn: minting is lumpy and burn can exceed it on a given day." },
   { name: "reference_price_usd", kind: "decimal", unit: "USD per CC", title: "Reference price",

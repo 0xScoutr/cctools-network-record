@@ -75,12 +75,14 @@ A day is a UTC day D: `[D 00:00:00Z, D+1 00:00:00Z)`.
   current reading, so `supply.ts` reads it every 15 minutes and stores every
   distinct reading (`network_record_supply`); a day whose end was not read
   while it was current keeps `supply_cc` empty, with its reason. Splice
-  computes that `totalSupply` from the ACS snapshot itself (the
-  `initialAmount` of every `Amulet` and `LockedAmulet` the DSO signs), so the
-  CCTools deployment fills its days before 2026-09-02 with the same sum read
-  from each day's snapshot, published only once it equals the registry's
-  reading on days that have both; the Supabase adapter reads those sums from
-  the operator's `scan_state_supply_days` where no registry reading exists.
+  computes that `totalSupply` from the ACS snapshot itself: the
+  `initialAmount` of every DSO-signed `Amulet` and `LockedAmulet`. For the
+  days before 2026-09-02 the CCTools deployment can read the same sum from
+  each end-of-day (D+1 00:00Z) ACS snapshot. Those days are published only
+  once the sums for 2026-09-02 and 2026-09-03 equal the registry's own
+  readings of those days; until a day is imported it stays empty, with its
+  reason. The Supabase adapter reads those sums from the operator's
+  `scan_state_supply_days` where no registry reading exists.
 
 The collectors write raw inputs only (`network_record_rounds`,
 `network_record_snapshots`, `network_record_supply`). `finalize.ts` is the
