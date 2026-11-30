@@ -238,7 +238,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
         "Issuance is what the rounds schedule, not minted supply: unclaimed rewards are not minted and some shares are minted only when claimed, so net supply change can be negative or larger than a day's issuance.",
         "Burn is not in schema 1.0.0: the CC burned on traffic each day is measured from the daily ACS snapshots at https://api.cctools.network/api/open/network-history/v1/daily.csv and joins the record as a new column. Transaction counts stay out of the record: counting all synchronizer transactions depends on Mediator metadata (see What each series depends on).",
         "Reward coupon totals before the forward collector's first full day were read back from the StartIssuing exercises in Scan's update history on 2026-11-24, since the round-totals archive does not carry them. A coupon total is a sum of coupon amounts, not a count of apps, validators or transactions.",
-        "Supply before 2026-09-02 was summed from each day's D+1 00:00Z ACS snapshot, since the registry serves only its current reading; before any of it was published, the sum was checked equal to the registry's own reading, to all 10 places, on days that have both.",
+        "Supply before 2026-09-02 is summed from each day's D+1 00:00Z ACS snapshot, since the registry serves only its current reading; those days are published only once the sum equals the registry's own reading, to all 10 places, on days that have both.",
         `${mirror ? "Single operator until a second Super Validator source is added." : "No value is cross-checked against a second operator."} App rewards and app reward coupons change method when the network switches reward versions (CIP-104).`,
       ],
     },

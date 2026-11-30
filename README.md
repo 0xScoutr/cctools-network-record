@@ -77,11 +77,10 @@ A day is a UTC day D: `[D 00:00:00Z, D+1 00:00:00Z)`.
   while it was current keeps `supply_cc` empty, with its reason. Splice
   computes that `totalSupply` from the ACS snapshot itself (the
   `initialAmount` of every `Amulet` and `LockedAmulet` the DSO signs), so the
-  CCTools deployment filled its days before 2026-09-02 with the same sum read
-  from each day's snapshot, checked equal to the registry's reading on days
-  that have both before any was published; the Supabase adapter reads those
-  sums from the operator's `scan_state_supply_days` where no registry reading
-  exists.
+  CCTools deployment fills its days before 2026-09-02 with the same sum read
+  from each day's snapshot, published only once it equals the registry's
+  reading on days that have both; the Supabase adapter reads those sums from
+  the operator's `scan_state_supply_days` where no registry reading exists.
 
 The collectors write raw inputs only (`network_record_rounds`,
 `network_record_snapshots`, `network_record_supply`). `finalize.ts` is the
@@ -175,7 +174,7 @@ The command reads the published files and checks three things:
 
 Scan's registry serves only the current supply, so a past day's `supply_cc`
 cannot be read again from it (summing the day's snapshot, as the deployment
-did before 2026-09-02, is not part of this command): the command takes it
+does before 2026-09-02, is not part of this command): the command takes it
 from the published file and says so, and `net_supply_change_cc` is recomputed from the published supply of D
 and D-1. The report lists both in a section of their own after the Scan
 section, so the Scan section counts only values re-derived from Scan.

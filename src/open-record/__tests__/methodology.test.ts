@@ -159,7 +159,7 @@ describe("methodology.json, the Methodology page content source", () => {
     expect(row[3]).toBe("GET /registry/metadata/v1/instruments, totalSupply; before 2026-09-02, POST /v2/state/acs, Amulet and LockedAmulet initialAmount summed");
     const limits = doc.sections.find((s: { id: string }) => s.id === "limitations");
     expect(limits.paragraphs).toContain(
-      "Supply before 2026-09-02 was summed from each day's D+1 00:00Z ACS snapshot, since the registry serves only its current reading; before any of it was published, the sum was checked equal to the registry's own reading, to all 10 places, on days that have both.",
+      "Supply before 2026-09-02 is summed from each day's D+1 00:00Z ACS snapshot, since the registry serves only its current reading; those days are published only once the sum equals the registry's own reading, to all 10 places, on days that have both.",
     );
   });
 
