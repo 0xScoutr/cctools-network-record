@@ -56,10 +56,10 @@ describe("the offline verify of the recorded day", () => {
       const render = report.checks.find((x) => x.part === "render" && x.name === name);
       expect(render?.status, name).toBe("warn");
       // The first difference is the one expected: in datapackage.json the operator's facts, dated since 2026-11-04; in
-      // methodology.json, since the deployment's change of 29/11/2026 (RFP 20), the coupon fields' table row, which
-      // says their days before the forward collector were read back from Scan's update history and comes before the
+      // methodology.json, since the deployment's change of 30/11/2026, the supply_cc row, which says its days before
+      // 2026-09-02 are summed from the ACS snapshot and comes before the coupon fields' row (29/11/2026) and the
       // operator's facts there. A prose change above it fails here.
-      const first = name === "methodology.json" ? "Featured-app reward coupons of the day's rounds" : "its site, read on 2026-09-";
+      const first = name === "methodology.json" ? "whose totalSupplyAsOf is that instant. Before" : "its site, read on 2026-09-";
       expect(render?.detail, name).toContain(first);
     }
     // Every value Scan can serve again is re-derived from it; the two supply

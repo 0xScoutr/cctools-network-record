@@ -143,13 +143,24 @@ describe("methodology.json, the Methodology page content source", () => {
     const line = revisions.paragraphs.find((p: string) => p.startsWith("Method versions"));
     expect(line).toBe(
       "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the D+1 " +
-        "00:00Z ACS snapshot); scan-rt-1 (reserved for the " +
+        "00:00Z ACS snapshot, whose Amulet and LockedAmulet total is the registry's supply); scan-rt-1 (reserved for the " +
         "archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor " +
         "validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards " +
         "collected rather than issued, so nothing from it is published).",
     );
     // The line is written for this verification: changing a series in config.ts fails here until the line follows.
     expect(ROUND_TOTALS_SERIES_VERIFIED).toEqual({ app_rewards_cc: false, validator_rewards_cc: false });
+  });
+
+  it("says where supply before 2026-09-02 comes from: the same snapshot summed, checked against the registry", () => {
+    const daily = doc.sections.find((s: { id: string }) => s.id === "daily-record");
+    const row = daily.table.rows.find((r: string[]) => r[0] === "supply_cc");
+    expect(row[2]).toContain("Before 2026-09-02, the first day with that reading, the same figure summed from the ACS snapshot");
+    expect(row[3]).toBe("GET /registry/metadata/v1/instruments, totalSupply; before 2026-09-02, POST /v2/state/acs, Amulet and LockedAmulet initialAmount summed");
+    const limits = doc.sections.find((s: { id: string }) => s.id === "limitations");
+    expect(limits.paragraphs).toContain(
+      "Supply before 2026-09-02 was summed from each day's D+1 00:00Z ACS snapshot, since the registry serves only its current reading; before any of it was published, the sum was checked equal to the registry's own reading, to all 10 places, on days that have both.",
+    );
   });
 
   it("lists the methods of a series' published values only, never the method of an empty row", () => {

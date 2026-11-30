@@ -87,6 +87,40 @@ describe("supabaseRecordStore", () => {
     expect(await supabaseRecordStore(older.admin).getSupplyAt("2026-09-25T00:00:00Z")).toEqual({ value: "1.5", source_host: "api.cantonnodes.com" });
   });
 
+  it("reads the operator's summed ACS supply only for an instant with no registry reading, credited to its host", async () => {
+    const both = fakeAdmin({
+      assets: { data: { id: "cc" }, error: null },
+      asset_supply_snapshots: { data: { total_supply: "39475491160.0976805361", source_host: null }, error: null },
+      scan_state_supply_days: { data: { total_supply: "1.0000000000", source_host: "x.example.invalid" }, error: null },
+    });
+    expect(await supabaseRecordStore(both.admin).getSupplyAt("2026-09-03T00:00:00Z")).toEqual({ value: "39475491160.0976805361", source_host: "api.cantonnodes.com" });
+    expect(both.calls.some((c) => c.table === "scan_state_supply_days")).toBe(false);
+
+    const summed = fakeAdmin({
+      assets: { data: { id: "cc" }, error: null },
+      asset_supply_snapshots: { data: null, error: null },
+      scan_state_supply_days: { data: { total_supply: "38200000000.1234567890", source_host: "api.cantonnodes.com" }, error: null },
+    });
+    expect(await supabaseRecordStore(summed.admin).getSupplyAt("2026-03-27T00:00:00Z")).toEqual({ value: "38200000000.1234567890", source_host: "api.cantonnodes.com" });
+    expect(summed.calls).toContainEqual({ table: "scan_state_supply_days", op: "eq", args: ["record_time", "2026-03-27T00:00:00Z"] });
+
+    const noAsset = fakeAdmin({ assets: { data: null, error: null }, scan_state_supply_days: { data: { total_supply: "2.5", source_host: "h" }, error: null } });
+    expect(await supabaseRecordStore(noAsset.admin).getSupplyAt("2026-03-27T00:00:00Z")).toEqual({ value: "2.5", source_host: "h" });
+  });
+
+  it("reads no summed supply where the operator has no such table, and fails on any other error", async () => {
+    const missing = fakeAdmin({
+      assets: { data: { id: "cc" }, error: null },
+      scan_state_supply_days: { data: null, error: { code: "PGRST205", message: "Could not find the table 'public.scan_state_supply_days'" } },
+    });
+    expect(await supabaseRecordStore(missing.admin).getSupplyAt("2026-03-27T00:00:00Z")).toBeNull();
+    const broken = fakeAdmin({
+      assets: { data: { id: "cc" }, error: null },
+      scan_state_supply_days: { data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } },
+    });
+    await expect(supabaseRecordStore(broken.admin).getSupplyAt("2026-03-27T00:00:00Z")).rejects.toThrow("read summed supply");
+  });
+
   it("changes a final value only through the RPC, passing the source host, as_of and method a backfill needs", async () => {
     const { admin, calls } = fakeAdmin({});
     const store = supabaseRecordStore(admin);

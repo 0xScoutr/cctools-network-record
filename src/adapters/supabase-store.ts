@@ -7,8 +7,12 @@
  *
  * getSupplyAt reads the registry supply readings from the operator's own
  * asset tables (OPERATOR_SUPPLY below), which the CCTools deployment's supply
- * collector writes and which are not part of sql/schema.sql. The Postgres
- * reference adapter reads network_record_supply (sql/supply.sql) instead.
+ * collector writes and which are not part of sql/schema.sql, and for an
+ * instant with no registry reading the operator's summed ACS supply
+ * (OPERATOR_SUPPLY.summed: the D+1 00:00Z snapshot's Amulet and LockedAmulet
+ * initialAmount, summed as the registry sums its totalSupply; the deployment's
+ * migration 00554). The Postgres reference adapter reads network_record_supply
+ * (sql/supply.sql) instead.
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -52,7 +56,12 @@ const CC_REGISTRY_HOST = "api.cantonnodes.com";
  * Validator names that host in its raw answer (raw.source_host); one with no
  * host there was read from CC_REGISTRY_HOST.
  */
-const OPERATOR_SUPPLY = { assets: "assets", readings: "asset_supply_snapshots", source: "scan_registry" } as const;
+const OPERATOR_SUPPLY = {
+  assets: "assets",
+  readings: "asset_supply_snapshots",
+  source: "scan_registry",
+  summed: "scan_state_supply_days",
+} as const;
 
 function fail(what: string, error: { code?: string; message: string }): Error {
   return new RecordStoreError(what, error);
@@ -232,13 +241,24 @@ export function supabaseRecordStore(admin: Admin): RecordStore {
         if (error) throw fail("read CC asset", error);
         ccAssetId = (data as { id: string } | null)?.id ?? null;
       }
-      if (!ccAssetId) return null;
+      if (ccAssetId) {
+        const { data, error } = await admin
+          .from(OPERATOR_SUPPLY.readings).select("total_supply::text, source_host:raw->>source_host")
+          .eq("asset_id", ccAssetId).eq("source", OPERATOR_SUPPLY.source).eq("supply_as_of", instantIso).maybeSingle();
+        if (error) throw fail("read supply", error);
+        const row = data as { total_supply: string; source_host?: string | null } | null;
+        if (row) return { value: row.total_supply, source_host: row.source_host ?? CC_REGISTRY_HOST };
+      }
+      // No registry reading at this instant: the same snapshot summed as the registry sums it (OPERATOR_SUPPLY.summed).
       const { data, error } = await admin
-        .from(OPERATOR_SUPPLY.readings).select("total_supply::text, source_host:raw->>source_host")
-        .eq("asset_id", ccAssetId).eq("source", OPERATOR_SUPPLY.source).eq("supply_as_of", instantIso).maybeSingle();
-      if (error) throw fail("read supply", error);
-      const row = data as { total_supply: string; source_host?: string | null } | null;
-      return row ? { value: row.total_supply, source_host: row.source_host ?? CC_REGISTRY_HOST } : null;
+        .from(OPERATOR_SUPPLY.summed).select("total_supply::text, source_host").eq("record_time", instantIso).maybeSingle();
+      if (error) {
+        // An operator without that table has no summed reading, which is not a failure.
+        if (error.code === "42P01" || error.code === "PGRST205") return null;
+        throw fail("read summed supply", error);
+      }
+      const summed = data as { total_supply: string; source_host: string } | null;
+      return summed ? { value: summed.total_supply, source_host: summed.source_host } : null;
     },
 
     markDirty: (atIso) =>
