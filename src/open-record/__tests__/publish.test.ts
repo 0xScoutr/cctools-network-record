@@ -133,6 +133,25 @@ describe("publishRecord", () => {
     expect(h.state.manifest).toBeNull();
   });
 
+  it("renders nothing while a day with final values lacks the series schema 1.1.0 added, until its history script writes it", async () => {
+    const h = harness(days());
+    expect((await publishRecord({ reader: h.reader, cache: h.cache, now: at("2026-10-06T02:40:00Z") })).ok).toBe(true);
+    const served = h.state.manifest;
+    // The 1.1.0 code is live, the script has not run: D0 is final without featured_asset_rewards_cc.
+    h.state.values = h.state.values.filter((v) => !(v.date === D0 && v.series === "featured_asset_rewards_cc"));
+    h.state.dirty = "2026-10-06T03:35:00.000Z";
+    h.state.writes = [];
+    const r = await publishRecord({ reader: h.reader, cache: h.cache, now: at("2026-10-06T03:40:00Z") });
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain(`1 day(s) with a final issuance lack featured_asset_rewards_cc (first ${D0})`);
+    expect(h.state.writes).toEqual([]);
+    expect(h.state.manifest).toBe(served);
+
+    // A day that is not final yet is finalize's to write: it does not hold the render back.
+    h.state.values = [...fullDay(D0), ...fullDay(D1, "provisional").filter((v) => v.series !== "featured_asset_rewards_cc")];
+    expect((await publishRecord({ reader: h.reader, cache: h.cache, now: at("2026-10-06T04:40:00Z") })).ok).toBe(true);
+  });
+
   it("never publishes an empty record", async () => {
     const h = harness([]);
     const r = await publishRecord({ reader: h.reader, cache: h.cache, now: at("2026-10-06T02:40:00Z") });

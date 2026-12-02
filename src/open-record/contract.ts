@@ -165,7 +165,7 @@ export const SERIES = [
   { name: "validator_reward_coupons", kind: "decimal", unit: "coupons", title: "Validator reward coupons",
     description: "Validator reward coupons of the day's rounds: the sum of totalValidatorRewardCoupons in each round's AmuletRules_MiningRound_StartIssuing summary. validator_rewards_cc is each round's total times its issuancePerValidatorRewardCoupon. A sum of coupon amounts, not a count of validators. Before the forward collector's first full day, read back from the StartIssuing exercises in Scan's update history on 2026-11-24." },
   { name: "featured_asset_rewards_cc", kind: "decimal", unit: "CC", title: "Featured asset rewards", since: "1.1.0",
-    description: "CIP-0104 featured-asset reward issuance of the day's rounds: optTotalFeaturedAssetRewardCoupons x optIssuancePerFeaturedAssetRewardCoupon, as fixed at StartIssuing (Splice 0.10.x, splice-amulet 0.1.25). Not part of app_rewards_cc. A measured 0 for every round whose StartIssuing carries neither field, which is every round before 2026-12-01 14:00 UTC; on days published before schema 1.1.0 that 0 was written as a revision." },
+    description: "CIP-0104 featured-asset reward issuance of the day's rounds: optTotalFeaturedAssetRewardCoupons x optIssuancePerFeaturedAssetRewardCoupon, as fixed at StartIssuing (Splice 0.10.x, splice-amulet 0.1.25). Not part of app_rewards_cc. A measured 0 for every round whose StartIssuing carries neither field, which is every round before 2026-12-01 14:00 UTC. On a day whose issuance was final before schema 1.1.0, the value was written once as a revision, after checking every round of the day; a day whose rounds were not all captured keeps the day's gap." },
 ] as const satisfies readonly SeriesDef[];
 
 export type SeriesName = (typeof SERIES)[number]["name"];
@@ -201,10 +201,11 @@ export type CouponSeries = (typeof COUPON_SERIES)[number];
 /** The series of schema 1.0.0, in SERIES order. */
 const SERIES_1_0_0: readonly SeriesName[] = SERIES.filter((s) => !("since" in s)).map((s) => s.name);
 /**
- * The series a later minor version added (SeriesDef.since), in SERIES order. On a day that was already final when its
- * version shipped, such a series is written once, as a backfill revision through revise_network_record (in the CCTools
- * deployment, by that version's one-time history script, which is not part of this package; sql/schema-1.1.0.sql says
- * what it does), never by finalize (finalize.ts).
+ * The series a later minor version added (SeriesDef.since), in SERIES order. On a day whose issuance_cc was already
+ * final when its version shipped, such a series is written once, as a revision, by that version's history script
+ * (scripts/supabase/featured-asset-history-1.1.0.sql), never by finalize (finalize.ts), and the render waits for it
+ * (publish.ts daysAwaitingAddedSeries). The one added series is an issuance category, so issuance_cc is the sibling whose
+ * state decides; a later added series that is not one needs its own.
  */
 export const ADDED_SERIES: readonly SeriesName[] = SERIES.filter((s) => "since" in s).map((s) => s.name);
 

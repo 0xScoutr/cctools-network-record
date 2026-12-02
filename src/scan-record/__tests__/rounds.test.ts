@@ -118,7 +118,7 @@ describe("findStartIssuing on the Splice 0.10.x models", () => {
     });
     expect(c.rates.featuredAsset).toBe("0.0000000000");
     expect(format(featuredAssetRewards(c)!)).toBe("0.0000000000");
-    // Every category is priced exactly as before, featured-asset rewards at 0 on both.
+    // Every category is priced exactly as before, the featured-asset one a measured 0 either way.
     const before = findStartIssuing(txs(), { round: 114513 })!;
     expect(categoryAmounts(c)).toEqual(categoryAmounts(before));
   });

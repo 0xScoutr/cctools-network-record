@@ -98,6 +98,9 @@ describe("daily.json", () => {
     expect(doc.rows[0].app_reward_coupons).toBe("28491906.9054931780");
     expect(doc.rows[0].validator_reward_coupons).toBe("9366527.8922040700");
     expect(doc.rows[2].status).toBe("provisional");
+    // Each row lists its keys as `columns` does: the 1.0.0 columns where they were, the series 1.1.0 added last.
+    expect(doc.columns).toEqual([...DAILY_COLUMNS]);
+    for (const row of doc.rows) expect(Object.keys(row)).toEqual([...DAILY_COLUMNS]);
     expect(doc.rows[2].app_rewards_cc).toBeNull();
   });
 

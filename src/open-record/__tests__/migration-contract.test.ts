@@ -26,6 +26,7 @@ import {
   REASON_CODES,
   RECORD_SQLSTATE,
   REVISE_RPC,
+  ISSUANCE_CATEGORIES,
   REVISION_KINDS,
   SERIES_NAMES,
   VALUE_STATUSES,
@@ -365,6 +366,8 @@ describe("sql/schema.sql", () => {
 });
 
 const M110 = readFileSync(join(process.cwd(), "sql", "schema-1.1.0.sql"), "utf-8").replace(/\r\n/g, "\n").toLowerCase();
+const HISTORY = readFileSync(join(process.cwd(), "scripts", "supabase", "featured-asset-history-1.1.0.sql"), "utf-8")
+  .replace(/\r\n/g, "\n");
 
 /** The quoted values of the series CHECK schema-1.1.0.sql adds back to `table`. */
 function widenedList(table: string): string[] {
@@ -386,11 +389,65 @@ describe("sql/schema-1.1.0.sql", () => {
 
   it("adds the round column and fills it from the split, as rounds.ts categoryAmounts computes it, only where it is null", () => {
     expect(M110).toContain("alter table public.network_record_rounds add column if not exists featured_asset_rewards_cc numeric;");
+    // One transaction that waits at most 3 s for a lock and checks itself before it commits.
+    expect(M110).toMatch(/\nbegin;\s+set local lock_timeout = '3s';/);
+    expect(M110.trimEnd().endsWith("commit;")).toBe(true);
+    expect(M110).toContain("rounds with a split have no featured_asset_rewards_cc");
     const fill = M110.slice(M110.indexOf("update public.network_record_rounds"), M110.indexOf(";", M110.indexOf("update public.network_record_rounds")));
     expect(fill).toMatch(/= round\(\s+coalesce\(\(split #>> '\{summary,featuredassetcoupons\}'\)::numeric, 0\)\s+\* coalesce\(\(split #>> '\{rates,featuredasset\}'\)::numeric, 0\), 20\)/);
+    // The history script's first step is the same fill, for the rounds a 1.0.0 collector stored after this file.
+    expect(HISTORY.toLowerCase().replace(/\s+/g, " ")).toContain(fill.replace(/\s+/g, " ").trim());
     expect(fill).toMatch(/where featured_asset_rewards_cc is null\s+and split is not null$/);
     // Additive only: nothing is deleted, no record value is written.
     expect(M110.replace(/--.*$/gm, "")).not.toMatch(/\b(delete|truncate|drop table|drop column)\b/);
     expect(M110).not.toMatch(/(insert into|update) public\.network_record_(values|gaps|revisions)\b/);
+  });
+});
+
+describe("scripts/supabase/featured-asset-history-1.1.0.sql (the 1.1.0 history, one run)", () => {
+  const code = HISTORY.replace(/--.*$/gm, "").trim();
+
+  it("is one DO block that is a dry run unless edited, and ends by raising on a dry run", () => {
+    expect(code.startsWith("do $history$")).toBe(true);
+    expect(code.endsWith("end\n$history$;")).toBe(true);
+    expect(code).toContain("v_apply      constant boolean := false;");
+    expect(code).toMatch(/if not v_apply then\s+raise exception 'DRY RUN \(rolled back\)/);
+    expect(code).not.toMatch(/^\s*(begin|commit|rollback)\s*;/im);
+  });
+
+  it("writes the measured 0 only through revise_network_record, as a backfill with issuance_cc's provenance", () => {
+    expect(code).toMatch(
+      /public\.revise_network_record\(\s+v_day, v_series, 0, 'backfill', v_reason, v_issuance\.method, v_issuance\.source_host, v_issuance\.as_of\)/,
+    );
+    expect(code).not.toMatch(/update public\.network_record_values/);
+    expect(code).toContain("v_series     constant text := 'featured_asset_rewards_cc';");
+  });
+
+  it("refuses a day whose rounds are not all stored at 0, whose issuance is not its seven categories, or whose issuance is not final", () => {
+    for (const guard of [
+      "rounds but % are stored with a split and the column",
+      "rounds whose featured_asset_rewards_cc is not 0: not a measured 0",
+      "is not the sum of its seven final categories",
+      "issuance_cc is a final null with no open gap to copy",
+      "migration 00557 is not applied",
+    ]) {
+      expect(code, guard).toContain(guard);
+    }
+    // The categories it sums are the seven of 1.0.0: every issuance category but the one it writes.
+    const listed = /v_categories constant text\[\] := array\[([^\]]*)\]/.exec(code);
+    expect(quoted(listed?.[1] ?? "")).toEqual(sorted(ISSUANCE_CATEGORIES.filter((c) => !ADDED_SERIES.includes(c))));
+  });
+
+  it("takes the days finalize and the render leave to it: issuance_cc final, the series missing", () => {
+    expect(code).toMatch(/and v\.series = 'issuance_cc'\s+and v\.status = 'final'\s+and not exists/);
+  });
+
+  it("copies a missed day's gaps as they are, detected_at included, and never a withdrawal", () => {
+    expect(code).toContain("select date, v_series, reason_code, reason, status, detected_at, evidence_url");
+    expect(code).toContain("and resolved_at is null and reason_code <> 'withdrawn';");
+  });
+
+  it("stays out of finalize's and render's minutes", () => {
+    expect(code).toContain("if v_minute between 30 and 44 or v_hhmm between 150 and 610 then");
   });
 });

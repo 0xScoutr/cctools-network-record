@@ -283,7 +283,8 @@ export function dailyRow(model: RecordModel, date: string): Record<string, Cell>
   out.method = methods.size > 0 ? [...methods].sort().join("+") : null;
   out.revision = rev.revision;
   out.revised_at = rev.revised_at;
-  return out;
+  // In DAILY_COLUMNS order, so a daily.json row lists its keys as `columns` does (a series a minor version added last).
+  return Object.fromEntries(DAILY_COLUMNS.map((c) => [c, out[c] ?? null]));
 }
 
 export function renderDailyCsv(model: RecordModel): Rendered {

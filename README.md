@@ -48,6 +48,7 @@ src/runtime/       the seams a deployment plugs into: shared state, alerts, Scan
 src/verify/        the verify command
 sql/               the schema and its 1.1.0 addition, its live check, and the supply table of the reference adapter
 fixtures/verify/   one published day and the Scan answers that re-derive it, for offline runs
+scripts/supabase/  the one-time 1.1.0 history of a database with days final under 1.0.0
 ```
 
 ## How a day is collected
@@ -309,8 +310,12 @@ database of your own, apply `sql/plain-postgres-roles.sql` (not needed on
 Supabase), `sql/schema.sql`, `sql/schema-1.1.0.sql` and `sql/supply.sql`
 first, in that order (the example applies them on every run: they are
 idempotent), then run `sql/check-schema.sql` once, which must fail with
-`RECORD CHECK (rolled back): all checks ok`. `sql/schema-1.1.0.sql` says what
-a database that already holds final days of schema 1.0.0 needs once.
+`RECORD CHECK (rolled back): all checks ok`. A database that already holds
+days whose issuance went final under schema 1.0.0 also runs
+`scripts/supabase/featured-asset-history-1.1.0.sql` once, after
+`sql/schema-1.1.0.sql` and the 1.1.0 code: until it has, the render publishes
+nothing (`publish.ts`, `daysAwaitingAddedSeries`). It is a dry run unless
+edited, and its header says what it checks and writes.
 
 The runtime seams default to one process: `runtime/shared-cache.ts` (the Scan
 gate, the call queue, the Super Validators' one place in flight and the job

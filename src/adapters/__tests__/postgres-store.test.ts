@@ -209,3 +209,52 @@ describe("the Postgres and in-memory stores agree through finalize and publish",
     expect(day(pgFiles).status).toBe("final");
   });
 });
+
+describe("scripts/supabase/featured-asset-history-1.1.0.sql in Postgres", () => {
+  it("writes a day final under 1.0.0 once, as a revision of 0, after which finalize settles it and the render publishes", async () => {
+    const db = await freshDb();
+    try {
+      const pg = postgresRecordStore(client(db));
+      await seed(pg, async (instant, value) => {
+        await db.query("insert into network_record_supply (supply_as_of, total_supply, source_host) values ($1, $2, $3)", [instant, value, HOST]);
+      });
+      await finalizeDate(DATE, { store: pg, now: new Date("2026-10-06T02:35:00Z"), ...ctx });
+      // The day as 1.0.0 left it: final, without the series 1.1.0 added. The schema's guards are set aside to remove it.
+      await db.exec(`set session_replication_role = replica;
+        delete from network_record_values where series = 'featured_asset_rewards_cc';
+        delete from network_record_gaps where series = 'featured_asset_rewards_cc';
+        set session_replication_role = origin;`);
+      const now = new Date("2026-10-14T03:40:00Z");
+      const blocked = await publishRecord({ reader: postgresRecordReader(client(db)), cache: memoryFileCache(), now });
+      expect(blocked.error).toContain(`1 day(s) with a final issuance lack featured_asset_rewards_cc (first ${DATE})`);
+
+      // The script as shipped, its clock guard aside (it reads the wall clock): a dry run, then the run that writes.
+      const script = readFileSync(join(process.cwd(), "scripts", "supabase", "featured-asset-history-1.1.0.sql"), "utf-8")
+        .replace(/\r\n/g, "\n")
+        .replace("if v_minute between 30 and 44 or v_hhmm between 150 and 610 then", "if false then");
+      expect(script).toContain("if false then");
+      await expect(db.exec(script)).rejects.toMatchObject({ message: "DRY RUN (rolled back): 1 zeros, 0 gap days, 0 rounds filled" });
+      expect((await db.query("select 1 from network_record_values where series = 'featured_asset_rewards_cc'")).rows).toEqual([]);
+      await db.exec(script.replace("v_apply      constant boolean := false;", "v_apply      constant boolean := true;"));
+      const [row] = (await pg.getValues(DATE)).filter((v) => v.series === "featured_asset_rewards_cc");
+      const [issuance] = (await pg.getValues(DATE)).filter((v) => v.series === "issuance_cc");
+      expect(row).toMatchObject({ status: "final", revision: 1, method: issuance.method, source_host: issuance.source_host });
+      expect(Number(row.value)).toBe(0);
+      expect(new Date(row.as_of!).toISOString()).toBe(new Date(issuance.as_of!).toISOString());
+      const revisions = (await db.query("select kind, old_value, new_value::text as new from network_record_revisions where series = 'featured_asset_rewards_cc'")).rows;
+      expect(revisions).toMatchObject([{ kind: "backfill", old_value: null }]);
+      expect(Number((revisions[0] as { new: string }).new)).toBe(0);
+
+      // Run again: nothing left to write.
+      await expect(db.exec(script)).rejects.toMatchObject({ message: "DRY RUN (rolled back): 0 zeros, 0 gap days, 0 rounds filled" });
+      const settled = await finalizeDate(DATE, { store: pg, now: new Date("2026-10-06T03:35:00Z"), ...ctx });
+      expect(settled.series.featured_asset_rewards_cc.state).toBe("final");
+      expect(settled.wrote).toBe(0);
+      const files = memoryFileCache();
+      expect((await publishRecord({ reader: postgresRecordReader(client(db)), cache: files, now })).ok).toBe(true);
+      expect(JSON.parse(files.files.get(`days/${DATE}.json`)!.body)).toMatchObject({ status: "final", revision: 1 });
+    } finally {
+      await db.close();
+    }
+  });
+});

@@ -200,7 +200,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
         "A withdrawn value stays empty until a correction restores it: the daily jobs never put a withdrawn number back.",
         "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the end-of-day (D+1 00:00Z) ACS snapshot, whose sum of the initialAmount of every DSO-signed Amulet and LockedAmulet is the registry's supply); scan-rt-1 (reserved for the archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards collected rather than issued, so nothing from it is published).",
         `Backfill before the first public release (${RECORD_RELEASE_LABEL}) is part of release 0; revision counters start at 0 on release day.`,
-        "Schema 1.1.0 added featured_asset_rewards_cc. On each day already final when it shipped, its value was written once as a backfill revision: a measured 0, since no round before 2026-12-01 14:00 UTC carries featured-asset rewards.",
+        "Schema 1.1.0 added featured_asset_rewards_cc. On each day whose issuance was already final when it shipped, its value was written once as a backfill revision of 0, after checking that no round of the day carries featured-asset rewards; a day whose rounds were not all captured keeps it empty, with the day's own gap.",
       ],
     },
     {
@@ -243,7 +243,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
         "Reward coupon totals before the forward collector's first full day were read back from the StartIssuing exercises in Scan's update history on 2026-11-24, since the round-totals archive does not carry them. A coupon total is a sum of coupon amounts, not a count of apps, validators or transactions.",
         "Supply before 2026-09-02 is summed from each day's end-of-day (D+1 00:00Z) ACS snapshot, the initialAmount of every DSO-signed Amulet and LockedAmulet, since the registry serves only its current reading; those days are published only once the sums for 2026-09-02 and 2026-09-03 equal the registry's own readings of those days, to all 10 places.",
         `${mirror ? "Single operator until a second Super Validator source is added." : "No value is cross-checked against a second operator."} App rewards and app reward coupons change method when the network switches reward versions (CIP-104).`,
-        "Featured-asset rewards (CIP-0104) exist from Splice 0.10.x, on MainNet from 2026-12-01 14:00 UTC. app_rewards_cc never includes them.",
+        "A round can carry featured-asset rewards (CIP-0104) from Splice 0.10.x, on MainNet from 2026-12-01 14:00 UTC. app_rewards_cc never includes them.",
       ],
     },
     {

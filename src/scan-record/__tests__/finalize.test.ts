@@ -80,7 +80,7 @@ describe("finalizeDate", () => {
     m.state.dirtyAt = null;
     const r = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T03:35:00Z"), ...ctx });
     expect(r.series.featured_asset_rewards_cc).toMatchObject({ state: "unexplained" });
-    expect(r.series.featured_asset_rewards_cc.reason).toContain("its history script writes it");
+    expect(r.series.featured_asset_rewards_cc.reason).toContain("after the day's issuance was final; its history script writes it");
     expect(value(m, "featured_asset_rewards_cc")).toBeUndefined();
     expect(r.wrote).toBe(0);
     expect(m.state.dirtyAt).toBeNull();
@@ -93,6 +93,27 @@ describe("finalizeDate", () => {
     const settled = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T04:35:00Z"), ...ctx });
     expect(settled.series.featured_asset_rewards_cc).toMatchObject({ state: "final" });
     expect(settled.wrote).toBe(0);
+  });
+
+  it("writes the added series with the split on a day whose issuance is held, though its other series are final", async () => {
+    const m = seeded();
+    // One round's unclaimed amount misread: the sum gate holds every round series, the snapshot series go final.
+    const r10 = m.state.rounds.get(200011)!;
+    m.state.rounds.set(200011, { ...r10, unclaimed_rewards_cc: "0" });
+    await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T02:35:00Z"), ...ctx });
+    expect(value(m, "supply_cc")?.status).toBe("final");
+    expect(value(m, "issuance_cc")?.status).toBe("provisional");
+    // The day as 1.0.0 left it: no row for the series 1.1.0 added.
+    m.state.values.delete(`${DATE}|featured_asset_rewards_cc`);
+    const r = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T03:35:00Z"), ...ctx });
+    expect(r.series.featured_asset_rewards_cc.state).toBe("held");
+    expect(value(m, "featured_asset_rewards_cc")).toMatchObject({ value: "0.0000000000", status: "provisional" });
+
+    // Once the round reads right, the whole split goes final together: the series is not left behind.
+    m.state.rounds.set(200011, r10);
+    const settled = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T04:35:00Z"), ...ctx });
+    expect(settled.series.featured_asset_rewards_cc.state).toBe("final");
+    expect(value(m, "featured_asset_rewards_cc")).toMatchObject({ status: "final", revision: 0 });
   });
 
   it("writes the added series like any other on a day that is not final yet", async () => {

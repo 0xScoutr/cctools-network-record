@@ -367,14 +367,15 @@ export async function finalizeDate(
           continue;
         }
 
-        // A series a later schema version added, with no row on a day that already has final rows: the day was
-        // published without it, so its value is written once, as a revision, by that version's history script
-        // (contract.ts ADDED_SERIES). A revision-0 row written here would change a published day with no revision
-        // logged. Alarmed until the script has run.
-        if (!e && ADDED_SERIES.includes(name) && existing.some((v) => v.status === "final")) {
+        // A series a later schema version added, with no row on a day whose issuance_cc is already final: the day's
+        // split was published without it, so its value is written once, as a revision, by that version's history
+        // script (contract.ts ADDED_SERIES). A revision-0 row written here would change a published split with no
+        // revision logged. Alarmed until the script has run. A day whose issuance is still provisional (held, or not
+        // settled) gets the series here like any other, and it goes final with the split.
+        if (!e && ADDED_SERIES.includes(name) && byName.get("issuance_cc")?.status === "final") {
           series[name] = {
             state: "unexplained",
-            reason: "added by a later schema version after the day had final values; its history script writes it",
+            reason: "added by a later schema version after the day's issuance was final; its history script writes it",
           };
           continue;
         }

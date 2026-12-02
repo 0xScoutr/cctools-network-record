@@ -11,6 +11,7 @@
  */
 
 import {
+  ADDED_SERIES,
   SCHEMA_VERSION,
   STATIC_FILES,
   dayFilePath,
@@ -101,6 +102,19 @@ const failed = (error: string): PublishResult => ({
   ok: false, generation_id: null, changed: [], files: 0, latest_final_date: null, error,
 });
 
+/**
+ * The days whose issuance_cc was already final when a schema version added a series, and still lack its row: that
+ * version's history script writes it once, as a revision (contract.ts ADDED_SERIES; finalize never does). Rendered
+ * before it has run, every such day would read provisional, with a synthesized open gap for the series, and no day final.
+ */
+export function daysAwaitingAddedSeries(model: RecordModel): string[] {
+  return model.dates.filter((d) => {
+    const day = model.values.get(d);
+    if (!day) return false;
+    return ADDED_SERIES.some((s) => !day.has(s)) && day.get("issuance_cc")?.status === "final";
+  });
+}
+
 export async function publishRecord(deps: {
   reader: RecordReader;
   cache: FileCache;
@@ -124,6 +138,14 @@ export async function publishRecord(deps: {
   const [values, gaps, revisions] = await Promise.all([deps.reader.values(), deps.reader.gaps(), deps.reader.revisions()]);
   const model = buildModel(values, gaps, revisions);
   if (model.dates.length === 0) return failed("no values to publish");
+  // Fail closed until the history script has run: the files already served stay as they are, and the render pages.
+  const awaiting = daysAwaitingAddedSeries(model);
+  if (awaiting.length > 0) {
+    return failed(
+      `${awaiting.length} day(s) with a final issuance lack ${ADDED_SERIES.join(", ")} (first ${awaiting[0]}): ` +
+        "run the schema's history script (scripts/supabase/featured-asset-history-1.1.0.sql) first; nothing overwritten",
+    );
+  }
   // The hosts daily.json names: only those behind a published value, in range.
   const sourceHosts = recordSourceHosts(model);
 

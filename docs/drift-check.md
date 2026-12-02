@@ -33,6 +33,7 @@ Each module of the deployment's copy maps to one or two files here:
 | `open-record/reader.ts` | `src/adapters/supabase-reader.ts` |
 | the record migration | `sql/schema.sql` |
 | the 1.1.0 migration (`featured_asset_rewards_cc`) | `sql/schema-1.1.0.sql` |
+| the 1.1.0 history script | `scripts/supabase/featured-asset-history-1.1.0.sql` (same path) |
 | the migration's live check | `sql/check-schema.sql` |
 
 The deployment's `scan-record/scan-read.ts`, the host setting of its other
@@ -43,7 +44,8 @@ The supply row is outside the lock check below: the check hashes files under
 one root and lists only `scan-record/` and `open-record/`, and the
 deployment's supply job serves other registrars too, so only its Canton Coin
 part was ported. Guarantees 1 and 2 cover the module rows under
-`scan-record/` and `open-record/`; the `sql/` rows are not hashed by it.
+`scan-record/` and `open-record/`; the `sql/` and `scripts/supabase/` rows are
+not hashed by it.
 
 The two copies are not byte-identical: here, internal dependencies sit behind
 the seams in `src/runtime/`, and comments describe the package rather than the
