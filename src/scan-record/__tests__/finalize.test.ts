@@ -72,6 +72,37 @@ describe("finalizeDate", () => {
     expect(m.state.gaps.find((g) => g.series === "app_rewards_cc")?.status).toBe("backfill_planned");
   });
 
+  it("never writes a series a later schema added onto a day that is already final: unexplained until its history script runs", async () => {
+    const m = seeded();
+    await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T02:35:00Z"), ...ctx });
+    // The day as schema 1.0.0 published it: every series final but the one 1.1.0 added.
+    m.state.values.delete(`${DATE}|featured_asset_rewards_cc`);
+    m.state.dirtyAt = null;
+    const r = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T03:35:00Z"), ...ctx });
+    expect(r.series.featured_asset_rewards_cc).toMatchObject({ state: "unexplained" });
+    expect(r.series.featured_asset_rewards_cc.reason).toContain("its history script writes it");
+    expect(value(m, "featured_asset_rewards_cc")).toBeUndefined();
+    expect(r.wrote).toBe(0);
+    expect(m.state.dirtyAt).toBeNull();
+
+    // The history script's write: a final null, filled by a backfill revision of 0. The next run settles it.
+    m.state.values.set(`${DATE}|featured_asset_rewards_cc`, {
+      ...value(m, "issuance_cc")!, series: "featured_asset_rewards_cc", value: "0.0000000000", revision: 1,
+      revised_at: "2026-12-03T14:05:00.000Z",
+    });
+    const settled = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T04:35:00Z"), ...ctx });
+    expect(settled.series.featured_asset_rewards_cc).toMatchObject({ state: "final" });
+    expect(settled.wrote).toBe(0);
+  });
+
+  it("writes the added series like any other on a day that is not final yet", async () => {
+    const m = seeded();
+    await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T00:35:00Z"), ...ctx });
+    expect(value(m, "featured_asset_rewards_cc")).toMatchObject({ value: "0.0000000000", status: "provisional" });
+    await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T02:35:00Z"), ...ctx });
+    expect(value(m, "featured_asset_rewards_cc")).toMatchObject({ value: "0.0000000000", status: "final", revision: 0 });
+  });
+
   it("fills a final null through a logged backfill revision when the data arrives", async () => {
     const m = seeded();
     const missing = m.state.rounds.get(200070)!;
@@ -84,8 +115,8 @@ describe("finalizeDate", () => {
     // The gap's row had no provenance: the backfill publishes the computed host and as_of.
     expect(value(m, "app_rewards_cc")).toMatchObject({ value: "15688736.6808733274", revision: 1, source_host: HOST });
     expect(value(m, "app_rewards_cc")?.as_of).not.toBeNull();
-    // The seven categories, issuance_cc and the two coupon totals: every series summed over the rounds.
-    expect(m.state.revisions.filter((x) => x.kind === "backfill")).toHaveLength(10);
+    // The eight categories, issuance_cc and the two coupon totals: every series summed over the rounds.
+    expect(m.state.revisions.filter((x) => x.kind === "backfill")).toHaveLength(11);
     expect(m.state.gaps.find((g) => g.series === "app_rewards_cc")?.resolved_at).not.toBeNull();
   });
 
@@ -154,8 +185,8 @@ describe("finalizeDate", () => {
     expect(value(m, "sv_rewards_cc")).toMatchObject({ method: "scan-1", revision: 1 });
     const backfills = m.state.revisions.filter((x) => x.kind === "backfill");
     expect(backfills.map((x) => x.series).sort()).toEqual(
-      ["app_reward_coupons", "dev_fund_cc", "faucet_rewards_cc", "issuance_cc", "sv_rewards_cc", "unclaimed_rewards_cc",
-        "unfeatured_app_rewards_cc", "validator_reward_coupons"],
+      ["app_reward_coupons", "dev_fund_cc", "faucet_rewards_cc", "featured_asset_rewards_cc", "issuance_cc", "sv_rewards_cc",
+        "unclaimed_rewards_cc", "unfeatured_app_rewards_cc", "validator_reward_coupons"],
     );
     for (const x of backfills) {
       expect(x.method, x.series).toBe("scan-1");
@@ -390,7 +421,7 @@ describe("finalizeDate", () => {
     m.state.rounds.delete(200070);
     await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T00:35:00Z"), ...ctx });
     const openMissed = () => m.state.gaps.filter((g) => g.reason_code === "round_missed" && g.resolved_at == null);
-    expect(openMissed()).toHaveLength(10);
+    expect(openMissed()).toHaveLength(11);
     expect(value(m, "app_rewards_cc")).toMatchObject({ value: null, status: "provisional" });
 
     // The round arrives, but the batch that would publish its values times out.
@@ -404,7 +435,7 @@ describe("finalizeDate", () => {
     };
     await expect(finalizeDate(DATE, { store, now: at("2026-10-06T01:35:00Z"), ...ctx })).rejects.toThrow("57014");
     // The nulls are still published, so the gaps that explain them stay open.
-    expect(openMissed()).toHaveLength(10);
+    expect(openMissed()).toHaveLength(11);
     expect(value(m, "app_rewards_cc")?.value).toBeNull();
     expect(m.state.dirtyAt).toBeNull();
   });

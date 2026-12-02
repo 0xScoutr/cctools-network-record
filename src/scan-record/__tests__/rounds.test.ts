@@ -8,6 +8,7 @@ import {
   couponTotals,
   featuredAssetRewards,
   findStartIssuing,
+  issuanceTolerance,
   parseOpenAndIssuing,
   type ScanTransaction,
 } from "../rounds";
@@ -117,7 +118,7 @@ describe("findStartIssuing on the Splice 0.10.x models", () => {
     });
     expect(c.rates.featuredAsset).toBe("0.0000000000");
     expect(format(featuredAssetRewards(c)!)).toBe("0.0000000000");
-    // The seven categories are priced exactly as before.
+    // Every category is priced exactly as before, featured-asset rewards at 0 on both.
     const before = findStartIssuing(txs(), { round: 114513 })!;
     expect(categoryAmounts(c)).toEqual(categoryAmounts(before));
   });
@@ -133,7 +134,7 @@ describe("findStartIssuing on the Splice 0.10.x models", () => {
 describe("issuance of round 114513", () => {
   const c = findStartIssuing(txs(), { round: 114513 })!;
 
-  it("splits into the seven categories, unclaimed read from its own event", () => {
+  it("splits into the eight categories, unclaimed read from its own event, featured-asset a measured 0 before 0.10.x", () => {
     const cats = categoryAmounts(c);
     expect(Object.fromEntries(Object.entries(cats).map(([k, v]) => [k, format(v)]))).toEqual({
       app_rewards_cc: "112062.4048633809",
@@ -143,7 +144,32 @@ describe("issuance of round 114513", () => {
       faucet_rewards_cc: "0.0000000000",
       unfeatured_app_rewards_cc: "0.0000000000",
       unclaimed_rewards_cc: "19153.4924508655",
+      featured_asset_rewards_cc: "0.0000000000",
     });
+  });
+
+  it("holds featured-asset rewards in their own category, so a round that mints them still sums to its issuance", () => {
+    // CIP-0104: the off-ledger split pays featured-asset coupons out of what the round would leave unclaimed.
+    const minted = dec("300.125");
+    const withAssets = {
+      ...c,
+      summary: { ...c.summary, featuredAssetCoupons: "1200.5" },
+      rates: { ...c.rates, featuredAsset: "0.25" },
+      unclaimed: format(dec(c.unclaimed) - minted),
+    };
+    const cats = categoryAmounts(withAssets);
+    expect(format(cats.featured_asset_rewards_cc)).toBe("300.1250000000");
+    const config = { amuletToIssuePerYear: "10000000000.0" };
+    expect(checkRoundIssuance(cats, withAssets.summary, config, "600000000").ok).toBe(true);
+    // Without the eighth category the same round is 300.125 CC short.
+    const { featured_asset_rewards_cc: _asset, ...seven } = cats;
+    expect(checkRoundIssuance(seven as typeof cats, withAssets.summary, config, "600000000").ok).toBe(false);
+  });
+
+  it("widens the rounding bound by the featured-asset coupons, priced at a 10-place rate like the others", () => {
+    const withAssets = { ...c.summary, featuredAssetCoupons: "1200.5" };
+    // 1200.5 coupons x 1e-10, give or take the last unit of the bound's own integer division.
+    expect(format(issuanceTolerance(withAssets) - issuanceTolerance(c.summary))).toBe("0.0000001201");
   });
 
   it("reads the featured-app and validator coupon totals of its StartIssuing summary", () => {

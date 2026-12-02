@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ADDED_SERIES,
   CURSOR_RENDER,
   GAP_STATUSES,
   METHOD_ROUND_TOTALS,
@@ -134,9 +135,11 @@ describe("sql/schema.sql", () => {
 
   it("checks the same enums as contract.ts, so an added series cannot fail only at insert time", () => {
     const methods = sorted([METHOD_SCAN, METHOD_ROUND_TOTALS]);
-    expect(checkList("network_record_values", "series")).toEqual(sorted(SERIES_NAMES));
-    expect(checkList("network_record_revisions", "series")).toEqual(sorted(SERIES_NAMES));
-    expect(checkList("network_record_gaps", "series")).toEqual(sorted([...SERIES_NAMES, "all"]));
+    // schema.sql is schema 1.0.0; schema-1.1.0.sql widens the series lists (its own describe below).
+    const series100 = SERIES_NAMES.filter((n) => !ADDED_SERIES.includes(n));
+    expect(checkList("network_record_values", "series")).toEqual(sorted(series100));
+    expect(checkList("network_record_revisions", "series")).toEqual(sorted(series100));
+    expect(checkList("network_record_gaps", "series")).toEqual(sorted([...series100, "all"]));
     expect(checkList("network_record_values", "status")).toEqual(sorted(VALUE_STATUSES));
     expect(checkList("network_record_values", "method")).toEqual(methods);
     expect(checkList("network_record_rounds", "method")).toEqual(methods);
@@ -358,5 +361,36 @@ describe("sql/schema.sql", () => {
     for (const code of [...Object.values(RECORD_SQLSTATE), "23514"]) expect(CHECK).toContain(`'${code}'`);
     expect(CHECK).toContain("p_source_host =>");
     expect(CHECK).toContain("p_as_of =>");
+  });
+});
+
+const M110 = readFileSync(join(process.cwd(), "sql", "schema-1.1.0.sql"), "utf-8").replace(/\r\n/g, "\n").toLowerCase();
+
+/** The quoted values of the series CHECK schema-1.1.0.sql adds back to `table`. */
+function widenedList(table: string): string[] {
+  const head = `alter table public.${table} add constraint ${table}_series_check check (series in (`;
+  const start = M110.indexOf(head);
+  if (start < 0) throw new Error(`schema-1.1.0.sql does not re-add ${table}_series_check`);
+  return quoted(M110.slice(start + head.length, M110.indexOf("));", start)));
+}
+
+describe("sql/schema-1.1.0.sql", () => {
+  it("widens the three series checks of schema.sql to every series of contract.ts", () => {
+    for (const table of ["network_record_values", "network_record_revisions", "network_record_gaps"]) {
+      expect(M110).toContain(`alter table public.${table} drop constraint if exists ${table}_series_check;`);
+    }
+    expect(widenedList("network_record_values")).toEqual(sorted(SERIES_NAMES));
+    expect(widenedList("network_record_revisions")).toEqual(sorted(SERIES_NAMES));
+    expect(widenedList("network_record_gaps")).toEqual(sorted([...SERIES_NAMES, "all"]));
+  });
+
+  it("adds the round column and fills it from the split, as rounds.ts categoryAmounts computes it, only where it is null", () => {
+    expect(M110).toContain("alter table public.network_record_rounds add column if not exists featured_asset_rewards_cc numeric;");
+    const fill = M110.slice(M110.indexOf("update public.network_record_rounds"), M110.indexOf(";", M110.indexOf("update public.network_record_rounds")));
+    expect(fill).toMatch(/= round\(\s+coalesce\(\(split #>> '\{summary,featuredassetcoupons\}'\)::numeric, 0\)\s+\* coalesce\(\(split #>> '\{rates,featuredasset\}'\)::numeric, 0\), 20\)/);
+    expect(fill).toMatch(/where featured_asset_rewards_cc is null\s+and split is not null$/);
+    // Additive only: nothing is deleted, no record value is written.
+    expect(M110.replace(/--.*$/gm, "")).not.toMatch(/\b(delete|truncate|drop table|drop column)\b/);
+    expect(M110).not.toMatch(/(insert into|update) public\.network_record_(values|gaps|revisions)\b/);
   });
 });

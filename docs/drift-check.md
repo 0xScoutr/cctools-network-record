@@ -32,6 +32,7 @@ Each module of the deployment's copy maps to one or two files here:
 | `open-record/contract.ts`, `datapackage.ts`, `day-file.ts`, `methodology.ts`, `publish.ts`, `render.ts`, `serve.ts` | `src/open-record/` (same names) |
 | `open-record/reader.ts` | `src/adapters/supabase-reader.ts` |
 | the record migration | `sql/schema.sql` |
+| the 1.1.0 migration (`featured_asset_rewards_cc`) | `sql/schema-1.1.0.sql` |
 | the migration's live check | `sql/check-schema.sql` |
 
 The deployment's `scan-record/scan-read.ts`, the host setting of its other

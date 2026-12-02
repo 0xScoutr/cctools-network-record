@@ -207,7 +207,7 @@ describe("the collector's reading in Postgres", () => {
   it("is what getSupplyAt reads back for the end of the day, digit for digit", async () => {
     const db = await PGlite.create();
     try {
-      for (const f of ["plain-postgres-roles.sql", "schema.sql", "supply.sql"]) {
+      for (const f of ["plain-postgres-roles.sql", "schema.sql", "schema-1.1.0.sql", "supply.sql"]) {
         await db.exec(readFileSync(join(process.cwd(), "sql", f), "utf-8"));
       }
       const client: SqlClient = { query: async (text, params) => ({ rows: (await db.query(text, params)).rows as Record<string, unknown>[] }) };

@@ -23,7 +23,7 @@ describe("examples/run-pipeline.ts", () => {
     const db = await PGlite.create();
     try {
       for (let run = 0; run < 2; run++) {
-        for (const file of ["plain-postgres-roles.sql", "schema.sql", "supply.sql"]) await db.exec(read("sql", file));
+        for (const file of ["plain-postgres-roles.sql", "schema.sql", "schema-1.1.0.sql", "supply.sql"]) await db.exec(read("sql", file));
       }
       const check = read("sql", "check-schema.sql");
       const start = check.indexOf("do $check$");

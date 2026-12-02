@@ -387,7 +387,7 @@ export interface Found {
 }
 
 /**
- * The stored row of a located StartIssuing: its seven categories at 20
+ * The stored row of a located StartIssuing: its eight categories at 20
  * places, its summary and rates, and the issuance config and tick of the
  * round's own open-round meta, else of the nearest open round (`open`), in
  * which case the split says the config was inferred. The verify CLI builds
@@ -418,6 +418,7 @@ export function captureWrite(
     faucet_rewards_cc: format(cats.faucet_rewards_cc, 20),
     unfeatured_app_rewards_cc: format(cats.unfeatured_app_rewards_cc, 20),
     unclaimed_rewards_cc: format(cats.unclaimed_rewards_cc, 20),
+    featured_asset_rewards_cc: format(cats.featured_asset_rewards_cc, 20),
     split: { summary: c.summary, rates: c.rates, config_inferred: known?.issuance_config == null },
     issuing_contract_id: c.issuingContractId,
     update_id: c.updateId,

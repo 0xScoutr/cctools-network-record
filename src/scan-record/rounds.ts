@@ -75,7 +75,7 @@ export interface StartIssuingCapture {
      * OpenMiningRoundSummary, each kept only when the SVs sent it (Issuance.daml). The off-ledger featured-app rate
      * and unclaimed app rewards replace StartIssuing's own values (AmuletRules.daml 601-606, 626-628), so they are
      * already what rates.featuredApp and the UnclaimedReward amount hold; they are kept as sent. The featured-asset
-     * coupon total, times rates.featuredAsset, is in no category of the record yet (featuredAssetRewards).
+     * coupon total, times rates.featuredAsset, is the record's featured_asset_rewards_cc (schema 1.1.0).
      */
     offLedgerFeaturedAppRate?: string;
     offLedgerUnclaimedAppRewards?: string;
@@ -218,8 +218,8 @@ export function findStartIssuing(
 /**
  * The CIP-0104 featured-asset rewards of a round (Splice 0.10.x): its StartIssuing's optTotalFeaturedAssetRewardCoupons
  * times the IssuingMiningRound's optIssuancePerFeaturedAssetRewardCoupon, in CC; null when the round carries neither
- * (every round before the 0.10.x models, and a dry run that sends none). No category of the record holds this amount
- * yet, so a round where it is above zero is held whatever its gate says (day-values.ts roundGate).
+ * (every round before the 0.10.x models, and a dry run that sends none). categoryAmounts publishes it as
+ * featured_asset_rewards_cc, a measured 0 when null.
  */
 export function featuredAssetRewards(split: Pick<StartIssuingCapture, "summary" | "rates">): Dec | null {
   const coupons = split.summary.featuredAssetCoupons;
@@ -239,6 +239,7 @@ export function categoryAmounts(
     faucet_rewards_cc: mul(dec(c.summary.validatorFaucetCoupons), dec(c.rates.validatorFaucet)),
     unfeatured_app_rewards_cc: mul(dec(c.summary.unfeaturedAppCoupons), dec(c.rates.unfeaturedApp)),
     unclaimed_rewards_cc: dec(c.unclaimed),
+    featured_asset_rewards_cc: featuredAssetRewards(c) ?? dec("0"),
   };
 }
 
@@ -274,6 +275,7 @@ export function issuanceTolerance(summary: StartIssuingCapture["summary"]): Dec 
     dec(summary.validatorCoupons),
     dec(summary.svRewardWeight),
     dec(summary.validatorFaucetCoupons),
+    dec(summary.featuredAssetCoupons ?? "0"),
   );
   return coupons / TEN_TO_THE_TEN + dec("0.000000001");
 }

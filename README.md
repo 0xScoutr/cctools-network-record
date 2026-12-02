@@ -46,7 +46,7 @@ src/open-record/   the published files
 src/adapters/      storage: Postgres reference, in-memory, Supabase, a file directory
 src/runtime/       the seams a deployment plugs into: shared state, alerts, Scan settings
 src/verify/        the verify command
-sql/               the schema, its live check, and the supply table of the reference adapter
+sql/               the schema and its 1.1.0 addition, its live check, and the supply table of the reference adapter
 fixtures/verify/   one published day and the Scan answers that re-derive it, for offline runs
 ```
 
@@ -167,12 +167,17 @@ The command reads the published files and checks three things:
    next render: when one of them differs, what it states about the data (the
    source hosts, each series' first date, method versions, fields and units,
    reason codes) must still be the same, or the check fails; a difference in
-   the prose alone is a warning.
+   the prose alone is a warning. A file published under another schema
+   version than this package renders (`schema_version`; the recorded day
+   below is 1.0.0, this code 1.1.0) cannot come back byte for byte: a
+   difference in it is a warning that names both versions, so `--strict`
+   fails it. `values.csv` and `revisions.csv` are compared under any version.
 3. **Scan.** The day is re-derived from public Scan with the collector's own
    code: the ACS snapshots at D 00:00:00Z and D+1 00:00:00Z, then the
    StartIssuing exercise of every round from `first_round` to `last_round`,
    found on `/v2/updates`, then `computeDay`. Every published value must equal
-   the re-derived one, and so must its as-of time.
+   the re-derived one, and so must its as-of time. A series the day file's
+   schema version does not have is a note, with its re-derived value.
 
 Scan's registry serves only the current supply, so a past day's `supply_cc`
 cannot be read again from it (summing the day's snapshot, as the deployment
@@ -277,7 +282,7 @@ import { runSupplyCollection } from "../src/scan-record/supply";
 
 const pg = await PGlite.create(".record-db");
 // The schema files are idempotent, so every run applies them.
-for (const file of ["plain-postgres-roles.sql", "schema.sql", "supply.sql"]) {
+for (const file of ["plain-postgres-roles.sql", "schema.sql", "schema-1.1.0.sql", "supply.sql"]) {
   await pg.exec(readFileSync(new URL(`../sql/${file}`, import.meta.url), "utf-8"));
 }
 const db: SqlClient = {
@@ -301,9 +306,11 @@ The schedule the record runs on: the collector every five minutes, the
 supply collector every 15 minutes, finalize hourly at :35, render hourly at
 :40, the snapshot backfill every five minutes from 02:00 to 06:00 UTC. On a
 database of your own, apply `sql/plain-postgres-roles.sql` (not needed on
-Supabase), `sql/schema.sql` and `sql/supply.sql` first (the example applies
-them on every run: they are idempotent), then run `sql/check-schema.sql`
-once, which must fail with `RECORD CHECK (rolled back): all checks ok`.
+Supabase), `sql/schema.sql`, `sql/schema-1.1.0.sql` and `sql/supply.sql`
+first, in that order (the example applies them on every run: they are
+idempotent), then run `sql/check-schema.sql` once, which must fail with
+`RECORD CHECK (rolled back): all checks ok`. `sql/schema-1.1.0.sql` says what
+a database that already holds final days of schema 1.0.0 needs once.
 
 The runtime seams default to one process: `runtime/shared-cache.ts` (the Scan
 gate, the call queue, the Super Validators' one place in flight and the job

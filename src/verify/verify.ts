@@ -19,15 +19,23 @@
  *              are reported apart from the Scan part, so its count is only
  *              of values re-derived from Scan.
  *
+ * A file published under another schema version than this package renders
+ * (a day recorded before a minor version, or a deployment not yet on this
+ * code) cannot be rendered again byte for byte: a difference in it is a
+ * warning that names both versions, and the Scan part reports apart a series
+ * the day file's schema does not have.
+ *
  * A check is `ok`, `fail`, `warn` (a difference that is not in the data: the
- * prose of a documentation file rendered by another text version, a file an
- * edge still serves from an older generation, a value held by a gate) or
- * `info`. A run passes when nothing fails; strict also fails warnings.
+ * prose of a documentation file rendered by another text version, a file
+ * published under another schema version, a file an edge still serves from an
+ * older generation, a value held by a gate) or `info`. A run passes when
+ * nothing fails; strict also fails warnings.
  */
 
 import { createHash } from "node:crypto";
 import {
   DAY_FILE_RE,
+  SCHEMA_VERSION,
   SERIES_NAMES,
   STATIC_FILES,
   addDays,
@@ -75,6 +83,8 @@ export interface VerifyReport {
 
 /** Files whose prose is documentation rendered from the code; what they state about the data is compared strictly. */
 const DOCUMENTATION_FILES = new Set(["methodology.json", "datapackage.json"]);
+/** Files that hold the published rows as stored: a minor version adds rows to them, never another shape. */
+const ROW_FILES = new Set(["values.csv", "revisions.csv"]);
 /** Series Scan cannot serve again for a past day: the registry serves only the current supply. */
 const INPUT_SERIES = new Set<SeriesName>(["supply_cc"]);
 /** Series recomputed from published inputs only (supply_cc of D and D-1), never read from Scan. */
@@ -92,6 +102,17 @@ interface StatusDoc {
 function etagHash(etag: string | null): string | null {
   if (!etag) return null;
   return etag.replace(/^W\//, "").replace(/^"|"$/g, "");
+}
+
+/** The schema version a JSON file declares (datapackage.json as `version`), or null. */
+function declaredSchema(path: string, body: string): string | null {
+  try {
+    const doc = JSON.parse(body) as { schema_version?: unknown; version?: unknown };
+    const v = path === "datapackage.json" ? doc.version : doc.schema_version;
+    return typeof v === "string" ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The first line where two texts differ, for the report. */
@@ -179,10 +200,16 @@ export async function verifyDay(opts: {
     [dayPath, renderDayFile(model, date, genOf(dayFile.body))],
   ];
   if (prevDayFile && DAY_FILE_RE.test(prevDayPath)) rendered.push([prevDayPath, renderDayFile(model, addDays(date, -1), genOf(prevDayFile.body))]);
+  // A CSV declares no schema version: it has daily.json's, of the same generation. values.csv and revisions.csv are
+  // the published rows as stored, which an added series does not reshape, so they are compared under any version.
+  const csvSchema = declaredSchema("daily.json", files.get("daily.json")!.body);
   for (const [path, body] of rendered) {
     const publishedBody = path === dayPath ? dayFile.body : path === prevDayPath ? prevDayFile!.body : files.get(path)!.body;
+    const schema = ROW_FILES.has(path) ? SCHEMA_VERSION : path.endsWith(".csv") ? csvSchema : declaredSchema(path, publishedBody);
     if (body === publishedBody) {
       add("render", path, "ok", `identical, ${Buffer.byteLength(body, "utf8")} bytes`);
+    } else if (schema != null && schema !== SCHEMA_VERSION) {
+      add("render", path, "warn", `published under schema ${schema} and rendered under ${SCHEMA_VERSION}, so not comparable byte for byte: ${firstDifference(publishedBody, body)}`);
     } else if (!DOCUMENTATION_FILES.has(path)) {
       add("render", path, "fail", `differs: ${firstDifference(publishedBody, body)}`);
     } else {
@@ -216,6 +243,10 @@ export async function verifyDay(opts: {
       const verb = FROM_INPUTS.has(s) ? "recomputed" : "re-derived";
       if (INPUT_SERIES.has(s)) {
         add(part, s, "info", `${pubText ?? "empty"}: taken from the published file as an input; Scan's registry serves only the current supply`);
+        continue;
+      }
+      if (!(s in day.values) && day.schema_version !== SCHEMA_VERSION) {
+        add(part, s, "info", `not in schema ${day.schema_version}, which the day file was published under; ${verb} ${c.value ?? `empty (${c.gap?.reason_code})`}`);
         continue;
       }
       if (pubText == null) {

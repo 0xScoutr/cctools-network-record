@@ -25,7 +25,7 @@ import {
 } from "../open-record/contract";
 import { ROUND_TOTALS_SERIES, type RoundTotalsVerification } from "./config";
 import { add, dec, format, type Dec } from "./decimal";
-import { checkRoundIssuance, couponTotals, featuredAssetRewards, type IssuanceConfig } from "./rounds";
+import { checkRoundIssuance, couponTotals, type IssuanceConfig } from "./rounds";
 import type { RoundRow, SnapshotRow } from "./store";
 
 export const GATES = { minRounds: 120, maxRounds: 160, maxCountChange: 0.2 } as const;
@@ -241,17 +241,13 @@ function roundGate(row: RoundRow, rows: RoundRow[]): string | null {
   if (!cfg) return `round ${row.round} has no issuance config`;
   const cats = Object.fromEntries(ISSUANCE_CATEGORIES.map((k) => [k, dec(row[k] as string)])) as Record<IssuanceCategory, Dec>;
   const check = checkRoundIssuance(cats, row.split.summary, cfg.config, cfg.tick);
-  // Splice 0.10.x (CIP-0104): featured-asset rewards are minted in no category of the record yet, so a round with
-  // any is held even when its sum passes: its categories would leave that amount out without a word.
-  // Coupons with no rate to price them (IssuingMiningRound copies the summary's rate, AmuletRules.daml 632) are held
-  // too: their amount is unknown.
-  const asset = featuredAssetRewards(row.split);
+  // Splice 0.10.x (CIP-0104): featured-asset coupons with no rate to price them (IssuingMiningRound copies the
+  // summary's rate, AmuletRules.daml 632) are held even when the sum passes: featured_asset_rewards_cc would publish
+  // them as 0 CC, and their amount is unknown. A priced amount is the eighth category and is in the sum.
   const unpriced = row.split.rates.featuredAsset === undefined && dec(row.split.summary.featuredAssetCoupons ?? "0") > ZERO;
   const assetNote = unpriced
     ? `round ${row.round} has ${row.split.summary.featuredAssetCoupons} featured-asset coupons (CIP-0104) and no rate to price them`
-    : asset !== null && asset > ZERO
-      ? `round ${row.round} mints ${format(asset)} CC of featured-asset rewards (CIP-0104), which no category of the record holds yet`
-      : null;
+    : null;
   if (check.ok) return assetNote;
   const offBy = `round ${row.round} issuance is off by ${format(check.diff)} CC (tolerance ${format(check.tolerance)})`;
   return assetNote ? `${offBy}; ${assetNote}` : offBy;
@@ -329,7 +325,7 @@ function flows(
         }
       }
     }
-    // issuance_cc is the sum of the seven published columns (contract), so it
+    // issuance_cc is the sum of the eight published columns (contract), so it
     // adds the columns as rounded to 10 places, not the unrounded total, whose
     // rounding can differ from theirs in the last place.
     let total = ZERO;
@@ -369,7 +365,9 @@ function flows(
       false,
       METHOD_ROUND_TOTALS,
     );
-    for (const k of ["sv_rewards_cc", "dev_fund_cc", "faucet_rewards_cc", "unfeatured_app_rewards_cc", "unclaimed_rewards_cc", "issuance_cc"] as const) {
+    // Every other category, and their total: the archive has only the ROUND_TOTALS_SERIES figures.
+    const totalsSeries: readonly SeriesName[] = ROUND_TOTALS_SERIES;
+    for (const k of [...ISSUANCE_CATEGORIES.filter((c) => !totalsSeries.includes(c)), "issuance_cc"] as const) {
       out[k] = missing;
     }
     // The archive carries no coupon totals either: they come only from a

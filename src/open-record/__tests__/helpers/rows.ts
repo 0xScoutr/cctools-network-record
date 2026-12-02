@@ -23,6 +23,7 @@ export const SAMPLE: Record<SeriesName, string> = {
   validator_licenses: "1400.0000000000",
   app_reward_coupons: "28491906.9054931780",
   validator_reward_coupons: "9366527.8922040700",
+  featured_asset_rewards_cc: "0.0000000000",
 };
 
 export function vrow(date: string, series: SeriesName, value: string | null, status: ValueStatus = "final"): ValueRow {

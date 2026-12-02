@@ -1,5 +1,5 @@
 /**
- * The open daily record of the Canton Network, schema 1.0.0.
+ * The open daily record of the Canton Network, schema 1.1.0.
  *
  * The one place that names what is published: series, units, columns,
  * reason codes, row shapes, file names and file-cache keys. The collector
@@ -11,7 +11,7 @@
  * unit is a major version at /v2/.
  */
 
-export const SCHEMA_VERSION = "1.0.0";
+export const SCHEMA_VERSION = "1.1.0";
 
 export const METHOD_SCAN = "scan-1";
 export const METHOD_ROUND_TOTALS = "scan-rt-1";
@@ -112,6 +112,12 @@ export interface SeriesDef {
   readonly unit: string;
   readonly title: string;
   readonly description: string;
+  /**
+   * The schema version that added the series. A series without it is in 1.0.0. An added series is a minor
+   * version: it goes last in SERIES and after every 1.0.0 column of daily.csv (DAILY_COLUMNS), so a reader that
+   * reads the 1.0.0 columns by position keeps reading them.
+   */
+  readonly since?: string;
 }
 
 const ROUND_RULE =
@@ -131,7 +137,7 @@ export const SERIES = [
   { name: "reference_price_usd", kind: "decimal", unit: "USD per CC", title: "Reference price",
     description: "SV-voted Canton Coin price (amuletPrice, the median of Super Validator votes) of the highest-numbered OpenMiningRound in the ACS snapshot at D+1 00:00:00Z. Not a market price." },
   { name: "issuance_cc", kind: "decimal", unit: "CC", title: "Issuance",
-    description: "Issuance scheduled by the day's rounds: the sum of the seven category columns. Not minted supply." },
+    description: "Issuance scheduled by the day's rounds: the sum of the eight category columns. Not minted supply." },
   { name: "app_rewards_cc", kind: "decimal", unit: "CC", title: "App rewards",
     description: "Featured-app reward issuance of the day's rounds: totalFeaturedAppRewardCoupons x issuancePerFeaturedAppRewardCoupon, as fixed at StartIssuing." },
   { name: "validator_rewards_cc", kind: "decimal", unit: "CC", title: "Validator rewards",
@@ -158,6 +164,8 @@ export const SERIES = [
     description: "Featured-app reward coupons of the day's rounds: the sum of totalFeaturedAppRewardCoupons in each round's AmuletRules_MiningRound_StartIssuing summary. app_rewards_cc is each round's total times its issuancePerFeaturedAppRewardCoupon. A sum of coupon amounts, not a count of apps or transactions. Before the forward collector's first full day, read back from the StartIssuing exercises in Scan's update history on 2026-11-24." },
   { name: "validator_reward_coupons", kind: "decimal", unit: "coupons", title: "Validator reward coupons",
     description: "Validator reward coupons of the day's rounds: the sum of totalValidatorRewardCoupons in each round's AmuletRules_MiningRound_StartIssuing summary. validator_rewards_cc is each round's total times its issuancePerValidatorRewardCoupon. A sum of coupon amounts, not a count of validators. Before the forward collector's first full day, read back from the StartIssuing exercises in Scan's update history on 2026-11-24." },
+  { name: "featured_asset_rewards_cc", kind: "decimal", unit: "CC", title: "Featured asset rewards", since: "1.1.0",
+    description: "CIP-0104 featured-asset reward issuance of the day's rounds: optTotalFeaturedAssetRewardCoupons x optIssuancePerFeaturedAssetRewardCoupon, as fixed at StartIssuing (Splice 0.10.x, splice-amulet 0.1.25). Not part of app_rewards_cc. A measured 0 for every round whose StartIssuing carries neither field, which is every round before 2026-12-01 14:00 UTC; on days published before schema 1.1.0 that 0 was written as a revision." },
 ] as const satisfies readonly SeriesDef[];
 
 export type SeriesName = (typeof SERIES)[number]["name"];
@@ -177,6 +185,7 @@ export const ISSUANCE_CATEGORIES = [
   "faucet_rewards_cc",
   "unfeatured_app_rewards_cc",
   "unclaimed_rewards_cc",
+  "featured_asset_rewards_cc",
 ] as const satisfies readonly SeriesName[];
 export type IssuanceCategory = (typeof ISSUANCE_CATEGORIES)[number];
 
@@ -189,7 +198,23 @@ export type IssuanceCategory = (typeof ISSUANCE_CATEGORIES)[number];
 export const COUPON_SERIES = ["app_reward_coupons", "validator_reward_coupons"] as const satisfies readonly SeriesName[];
 export type CouponSeries = (typeof COUPON_SERIES)[number];
 
-export const DAILY_COLUMNS = ["date", "status", ...SERIES_NAMES, "method", "revision", "revised_at"] as const;
+/** The series of schema 1.0.0, in SERIES order. */
+const SERIES_1_0_0: readonly SeriesName[] = SERIES.filter((s) => !("since" in s)).map((s) => s.name);
+/**
+ * The series a later minor version added (SeriesDef.since), in SERIES order. On a day that was already final when its
+ * version shipped, such a series is written once, as a backfill revision through revise_network_record (in the CCTools
+ * deployment, by that version's one-time history script, which is not part of this package; sql/schema-1.1.0.sql says
+ * what it does), never by finalize (finalize.ts).
+ */
+export const ADDED_SERIES: readonly SeriesName[] = SERIES.filter((s) => "since" in s).map((s) => s.name);
+
+/**
+ * daily.csv and daily.json columns. Every 1.0.0 column keeps its position; a series a minor version added goes
+ * after revised_at, so a reader of 1.0.0 that reads by position keeps working.
+ */
+export const DAILY_COLUMNS: readonly string[] = [
+  "date", "status", ...SERIES_1_0_0, "method", "revision", "revised_at", ...ADDED_SERIES,
+];
 export const VALUES_COLUMNS = [
   "date", "series", "value", "status", "source_host", "method", "as_of", "revision", "revised_at",
 ] as const;

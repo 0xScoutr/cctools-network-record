@@ -23,7 +23,7 @@ describe("datapackage.json (Frictionless Data Package v2)", () => {
 
   it("declares the license, the source host and the schema version", () => {
     expect(doc.$schema).toBe("https://datapackage.org/profiles/2.0/datapackage.json");
-    expect(doc.version).toBe("1.0.0");
+    expect(doc.version).toBe("1.1.0");
     expect(doc.licenses).toEqual([{ name: "CC-BY-4.0", title: "Creative Commons Attribution 4.0 International", path: "https://creativecommons.org/licenses/by/4.0/" }]);
     expect(doc.sources[0].path).toBe("https://api.cantonnodes.com");
   });
@@ -54,6 +54,9 @@ describe("datapackage.json (Frictionless Data Package v2)", () => {
     expect(doc.resources.map((r: { path: string }) => r.path)).toEqual(["daily.csv", "values.csv", "gaps.csv", "revisions.csv"]);
     const daily = doc.resources[0].schema;
     expect(daily.fields.map((f: { name: string }) => f.name)).toEqual([...DAILY_COLUMNS]);
+    // Frictionless matches fields to columns by position: the 1.1.0 series comes after revised_at, as in daily.csv.
+    expect(daily.fields.slice(-2).map((f: { name: string }) => f.name)).toEqual(["revised_at", "featured_asset_rewards_cc"]);
+    expect(daily.fields.find((f: { name: string }) => f.name === "featured_asset_rewards_cc")).toMatchObject({ type: "number", unit: "CC" });
     expect(daily.missingValues).toEqual([""]);
     const supply = daily.fields.find((f: { name: string }) => f.name === "supply_cc");
     expect(supply).toMatchObject({ type: "number", unit: "CC" });

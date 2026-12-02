@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ATTRIBUTION, LICENSE_SCOPE, LICENSE_SCOPE_ANY_HOST, RECORD_FIRST_DATE, addDays, type DayFile, type SeriesName, type ValueRow } from "../contract";
+import { ATTRIBUTION, LICENSE_SCOPE, LICENSE_SCOPE_ANY_HOST, RECORD_FIRST_DATE, addDays, type DayFile, type RevisionRow, type SeriesName, type ValueRow } from "../contract";
 import { citationFor, dayNotes, formatDayLong, formatDayShort, renderDayFile } from "../day-file";
-import { MISSING_DAY_REASON, buildModel, type RecordModel } from "../render";
+import { MISSING_DAY_REASON, buildModel, toJson, type RecordModel } from "../render";
 import { fullDay, gapRow, revisionRow } from "./helpers/rows";
 
 // The published range starts at RECORD_FIRST_DATE: D0 is its first day.
@@ -21,7 +21,7 @@ const day = (d: string, m: RecordModel = model) => JSON.parse(renderDayFile(m, d
 describe("days/{date}.json", () => {
   it("carries each value with its unit, status, provenance and revision", () => {
     const f = day(D0);
-    expect(f).toMatchObject({ schema_version: "1.0.0", generation_id: "g1", date: D0, status: "final", prev: null, next: D1, revision: 0 });
+    expect(f).toMatchObject({ schema_version: "1.1.0", generation_id: "g1", date: D0, status: "final", prev: null, next: D1, revision: 0 });
     expect(f.values.app_rewards_cc).toMatchObject({ value: "15688736.6808733274", unit: "CC", status: "final", method: "scan-1", source_host: "api.cantonnodes.com", as_of: `${D1}T00:00:00Z`, gap: null });
     expect(f.values.featured_apps?.value).toBe(127);
   });
@@ -48,9 +48,9 @@ describe("days/{date}.json", () => {
       'CCTools. "Daily record, 24 Sep 2026", Canton Network daily record, revision 0. As of 25 Sep 2026 01:00 UTC. https://cctools.network/network/2026-09-24. Retrieved {retrieved}. CC BY 4.0.',
     );
     expect(c.bibtex).toBe(
-      "@misc{cctools_record_2026_09_24, author={{CCTools}}, title={Daily record, 24 September 2026}, year={2026}, howpublished={\\url{https://cctools.network/network/2026-09-24}}, note={Revision 0; schema 1.0.0; retrieved {retrieved}; CC BY 4.0}}",
+      "@misc{cctools_record_2026_09_24, author={{CCTools}}, title={Daily record, 24 September 2026}, year={2026}, howpublished={\\url{https://cctools.network/network/2026-09-24}}, note={Revision 0; schema 1.1.0; retrieved {retrieved}; CC BY 4.0}}",
     );
-    expect(c.dataset).toBe("CCTools (2026). CCTools daily record of the Canton Network, schema 1.0.0, release 2026-10.");
+    expect(c.dataset).toBe("CCTools (2026). CCTools daily record of the Canton Network, schema 1.1.0, release 2026-10.");
     expect(formatDayShort("2026-10-04")).toBe("4 Oct 2026");
     expect(formatDayLong("2026-10-04")).toBe("4 October 2026");
   });
@@ -223,11 +223,20 @@ describe("days/{date}.json", () => {
 });
 
 describe("a day file already published", () => {
-  // days/2026-10-25.json as served on 2026-10-27, generation g20261027T004001Z (the offline verify's copy).
+  // days/2026-10-25.json as served on 2026-10-27, generation g20261027T004001Z (the offline verify's copy), under schema 1.0.0.
   const raw = readFileSync(join(process.cwd(), "fixtures/verify/2026-10-25/published/days/2026-10-25.json"), "utf-8").replace(/\r\n/g, "\n");
   const published = JSON.parse(raw) as DayFile;
+  // Schema 1.1.0 on a day already final: featured_asset_rewards_cc written once as a backfill revision of 0, with
+  // issuance_cc's method, source host and as_of (ADDED_SERIES in contract.ts).
+  const ADDED_AT = "2026-12-03T14:05:00Z";
+  const ADDED_REASON =
+    "Schema 1.1.0 added featured_asset_rewards_cc (CIP-0104 featured-asset rewards, Splice 0.10.x). No round of this day carries them: a measured 0.";
+  const issuance = published.values.issuance_cc;
   const rowsOf = (hostOf: (series: string) => string | null): ValueRow[] =>
-    Object.entries(published.values).map(([series, v]) => ({
+    [
+      ...Object.entries(published.values),
+      ["featured_asset_rewards_cc", { ...issuance, value: "0.0000000000", revision: 1, revised_at: ADDED_AT }] as const,
+    ].map(([series, v]) => ({
       date: published.date,
       series: series as SeriesName,
       value: v?.value == null ? null : String(v.value),
@@ -240,28 +249,50 @@ describe("a day file already published", () => {
       revision: v?.revision ?? 0,
       revised_at: v?.revised_at ?? null,
     })) as ValueRow[];
-  const render = (rows: ValueRow[]) =>
-    renderDayFile(
-      buildModel(
-        [...fullDay("2026-10-24"), ...rows, ...fullDay("2026-10-26")],
-        published.gaps.map((g) => ({ ...g, date: published.date })) as never,
-        [],
-      ),
-      published.date,
-      published.generation_id,
+  const added: RevisionRow = {
+    date: published.date, series: "featured_asset_rewards_cc", old_value: null, new_value: "0.0000000000",
+    kind: "backfill", reason: ADDED_REASON, method: "scan-1", revised_at: ADDED_AT,
+  };
+  const modelOf = (rows: ValueRow[], next = fullDay("2026-10-26")) =>
+    buildModel(
+      [...fullDay("2026-10-24"), ...rows, ...next],
+      published.gaps.map((g) => ({ ...g, date: published.date })) as never,
+      [added],
     );
+  const render = (rows: ValueRow[]) => renderDayFile(modelOf(rows), published.date, published.generation_id);
+  /**
+   * The published file as 1.1.0 renders it: the schema version, the added series, the day's revision and the citation
+   * that names them change, and nothing else does (the license words, the provenance, the gaps).
+   */
+  const expected = toJson({
+    ...published,
+    schema_version: "1.1.0",
+    revision: 1,
+    revised_at: ADDED_AT,
+    values: {
+      ...published.values,
+      featured_asset_rewards_cc: { ...issuance, value: "0.0000000000", revision: 1, revised_at: ADDED_AT },
+    },
+    revisions: [{ series: added.series, old_value: null, new_value: "0.0000000000", kind: "backfill", reason: ADDED_REASON, method: "scan-1", revised_at: ADDED_AT }],
+    citation: {
+      ...published.citation,
+      plain: published.citation.plain.replace("revision 0.", "revision 1."),
+      bibtex: published.citation.bibtex.replace("Revision 0; schema 1.0.0;", "Revision 1; schema 1.1.0;"),
+      dataset: published.citation.dataset.replace("schema 1.0.0", "schema 1.1.0"),
+    },
+  });
 
-  it("renders to the same bytes while it names only api.cantonnodes.com: with no setting no published file changes", () => {
-    expect(render(rowsOf(() => null))).toBe(raw);
+  it("changes under 1.1.0 only in the schema version, the added series and the revision that wrote it", () => {
+    expect(expected).not.toBe(raw);
+    expect(render(rowsOf(() => null))).toBe(expected);
   });
 
   it("keeps the words of a past day read from api.cantonnodes.com after another day reads a Super Validator", () => {
-    const model = buildModel(
-      [...fullDay("2026-10-24"), ...rowsOf(() => null), ...fullDay("2026-10-26").map((r) => ({ ...r, source_host: "scan.sv-2.global.canton.network.digitalasset.com" }))],
-      published.gaps.map((g) => ({ ...g, date: published.date })) as never,
-      [],
+    const model = modelOf(
+      rowsOf(() => null),
+      fullDay("2026-10-26").map((r) => ({ ...r, source_host: "scan.sv-2.global.canton.network.digitalasset.com" })),
     );
-    expect(renderDayFile(model, published.date, published.generation_id)).toBe(raw);
+    expect(renderDayFile(model, published.date, published.generation_id)).toBe(expected);
     expect((JSON.parse(renderDayFile(model, "2026-10-26", "g2")) as DayFile).license_scope).toBe(LICENSE_SCOPE_ANY_HOST);
   });
 

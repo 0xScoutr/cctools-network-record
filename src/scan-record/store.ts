@@ -44,6 +44,7 @@ export interface RoundRow {
   faucet_rewards_cc: string | null;
   unfeatured_app_rewards_cc: string | null;
   unclaimed_rewards_cc: string | null;
+  featured_asset_rewards_cc: string | null;
   split: RoundSplit | null;
   issuing_contract_id: string | null;
   update_id: string | null;
@@ -58,7 +59,7 @@ export function blankRound(round: number, sourceHost: string): RoundRow {
     round, opens_at: null, start_issuing_at: null, closed_at: null, tick_duration_us: null,
     issuance_config: null, amulet_price: null, app_rewards_cc: null, validator_rewards_cc: null,
     sv_rewards_cc: null, dev_fund_cc: null, faucet_rewards_cc: null, unfeatured_app_rewards_cc: null,
-    unclaimed_rewards_cc: null, split: null, issuing_contract_id: null, update_id: null, migration_id: null,
+    unclaimed_rewards_cc: null, featured_asset_rewards_cc: null, split: null, issuing_contract_id: null, update_id: null, migration_id: null,
     source_host: sourceHost, method: METHOD_SCAN, repaired: false,
   };
 }

@@ -9,12 +9,16 @@ import { describe, expect, it } from "vitest";
 import { documentationFacts } from "../documentation";
 import { dirPublished, type PublishedSource } from "../published";
 import { verifyDay } from "../verify";
+import { renderedNow } from "./helpers/rendered-now";
 
 const DIR = join(process.cwd(), "fixtures", "verify", "2026-10-25");
 const meta = JSON.parse(readFileSync(join(DIR, "meta.json"), "utf-8")) as { date: string; recorded_at: string };
 const published = (path: string) => readFileSync(join(DIR, "published", path), "utf-8");
 
-/** The recorded files, with one of them changed as `edit` says, as the published copy. */
+/**
+ * The recorded files, with one documentation file as this code renders the recorded rows (the recording predates
+ * the package's schema version) and changed as `edit` says, as the published copy.
+ */
 function edited(path: string, edit: (doc: Record<string, any>) => void): PublishedSource {
   const real = dirPublished(DIR);
   return {
@@ -22,7 +26,7 @@ function edited(path: string, edit: (doc: Record<string, any>) => void): Publish
     async get(p) {
       const f = await real.get(p);
       if (!f || p !== path) return f;
-      const doc = JSON.parse(f.body);
+      const doc = JSON.parse(await renderedNow(real, meta.date, path));
       edit(doc);
       return { ...f, body: `${JSON.stringify(doc, null, 2)}\n` };
     },

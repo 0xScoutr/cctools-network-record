@@ -76,13 +76,14 @@ describe("daily.csv", () => {
       `${D0},final,200001,200140,140,39690000000.5000000000,8465034.2541081825,0.1192960000,` +
         "26636225.2699264274,15688736.6808733274,1873305.5784408140,5060882.8041730000,1331811.2633181160," +
         "0.0000000000,0.0000000000,2681488.9431211700,13,9,127,1400,28491906.9054931780,9366527.8922040700," +
-        "scan-1,1,2026-10-20T10:00:00Z",
+        "scan-1,1,2026-10-20T10:00:00Z,0.0000000000",
     );
   });
 
   it("keeps a day with no row as an empty provisional line, never a zero", () => {
     const line = renderDailyCsv(model()).body.split("\r\n")[2];
-    expect(line).toBe([D1, "provisional", ...Array(SERIES.length).fill(""), "", "0", ""].join(","));
+    // The 1.0.0 series, method, revision and revised_at, then the series 1.1.0 added.
+    expect(line).toBe([D1, "provisional", ...Array(SERIES.length - 1).fill(""), "", "0", "", ""].join(","));
   });
 });
 
@@ -156,7 +157,7 @@ describe("values.csv, gaps.csv, revisions.csv", () => {
     expect(m.dates[0]).toBe(RECORD_FIRST_DATE);
     expect(m.dates).toHaveLength(11);
     expect(renderDailyCsv(m).rows).toBe(11);
-    expect(renderDailyCsv(m).body.split("\r\n")[1]).toBe([D0, "provisional", ...Array(SERIES.length).fill(""), "", "0", ""].join(","));
+    expect(renderDailyCsv(m).body.split("\r\n")[1]).toBe([D0, "provisional", ...Array(SERIES.length - 1).fill(""), "", "0", "", ""].join(","));
     for (const d of m.dates) {
       if (m.values.has(d)) continue;
       expect(m.gaps.filter((g) => g.date === d && g.series === "all" && g.resolved_at == null)).toMatchObject([

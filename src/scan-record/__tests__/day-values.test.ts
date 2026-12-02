@@ -127,7 +127,7 @@ describe("computeDay on a complete forward day", () => {
     }
   });
 
-  it("publishes issuance_cc as the sum of the seven published columns", () => {
+  it("publishes issuance_cc as the sum of the eight published columns", () => {
     const rounds = dayOfRounds(DATE, 200001);
     // Past the 10th place, app rewards carry 0.24e-10 over the day. 0.3e-10 more on
     // validator rewards rounds every column down while their unrounded total rounds up.
@@ -248,6 +248,8 @@ describe("computeDay gaps and gates", () => {
     expect(verified.series.app_rewards_cc).toMatchObject({ value: "15688736.6808733274", method: "scan-rt-1" });
     expect(verified.series.validator_rewards_cc).toMatchObject({ value: "1873305.5784408140", method: "scan-rt-1" });
     expect(verified.series.sv_rewards_cc.gap).toMatchObject({ reason_code: "source_not_available_before", status: "backfill_planned" });
+    // Every category the archive has no figure for, the one schema 1.1.0 added included.
+    expect(verified.series.featured_asset_rewards_cc.gap).toMatchObject({ reason_code: "source_not_available_before", status: "backfill_planned" });
     expect(verified.series.validator_licenses.gap).toMatchObject({ reason_code: "not_collected", transient: false });
     expect(verified.series.supply_cc.gap).toMatchObject({ reason_code: "source_not_available_before" });
 
@@ -403,20 +405,37 @@ describe("computeDay gaps and gates", () => {
   });
 
   // Splice 0.10.x (CIP-0104): a round can mint featured-asset rewards, its StartIssuing's
-  // optTotalFeaturedAssetRewardCoupons times its IssuingMiningRound's optIssuancePerFeaturedAssetRewardCoupon, which
-  // no category of the record holds yet.
+  // optTotalFeaturedAssetRewardCoupons times its IssuingMiningRound's optIssuancePerFeaturedAssetRewardCoupon:
+  // featured_asset_rewards_cc, the eighth category since schema 1.1.0.
   const withAssets = (r: RoundRow, coupons: string, rate: string): RoundRow => ({
     ...r,
     split: { ...r.split!, summary: { ...r.split!.summary, featuredAssetCoupons: coupons }, rates: { ...r.split!.rates, featuredAsset: rate } },
   });
 
-  it("holds a round that mints featured-asset rewards even when its sum passes, and names the amount", () => {
+  it("publishes a round that mints featured-asset rewards when its eight categories sum to its issuance", () => {
+    const base = computeDay(inputs());
     const rounds = dayOfRounds(DATE, 200001);
-    rounds[20] = withAssets(rounds[20], "1200.5", "0.25");
+    // As the off-ledger split pays them: out of what the round would leave unclaimed (rounds.ts categoryAmounts).
+    rounds[20] = {
+      ...withAssets(rounds[20], "1200.5", "0.25"),
+      featured_asset_rewards_cc: "300.125",
+      unclaimed_rewards_cc: format(dec(rounds[20].unclaimed_rewards_cc as string) - dec("300.125"), 20),
+    };
     const r = computeDay(inputs({ roundsInRange: rounds, startedInDay: rounds }));
-    expect(r.series.app_rewards_cc.gap?.reason_code).toBe("sanity_gate_failed");
-    expect(r.series.issuance_cc.hold).toContain("round 200021 mints 300.1250000000 CC of featured-asset rewards (CIP-0104)");
-    expect(r.series.issuance_cc.hold).not.toContain("off by");
+    expect(r.series.featured_asset_rewards_cc).toMatchObject({ value: "300.1250000000", hold: null, gap: null });
+    expect(r.series.app_rewards_cc).toMatchObject({ value: base.series.app_rewards_cc.value, hold: null, gap: null });
+    // Same scheduled issuance, split eight ways.
+    expect(r.series.issuance_cc).toMatchObject({ value: base.series.issuance_cc.value, hold: null });
+    expect(base.series.featured_asset_rewards_cc).toMatchObject({ value: "0.0000000000", hold: null, gap: null });
+  });
+
+  it("names a stored round without the featured-asset amount as not captured, never a 0", () => {
+    const rounds = dayOfRounds(DATE, 200001);
+    rounds[69] = { ...rounds[69], featured_asset_rewards_cc: null };
+    const r = computeDay(inputs({ roundsInRange: rounds, startedInDay: rounds }));
+    expect(r.series.featured_asset_rewards_cc).toMatchObject({ value: null, gap: { reason_code: "round_missed" } });
+    expect(r.series.featured_asset_rewards_cc.gap?.reason).toContain("Rounds not captured: 200070");
+    expect(r.series.issuance_cc.value).toBeNull();
   });
 
   it("adds no featured-asset note for zero rewards, so a misread split is held as off, never blamed on CIP-0104", () => {
@@ -438,12 +457,13 @@ describe("computeDay gaps and gates", () => {
     expect(r.series.issuance_cc.hold).toContain("round 200031 has 75.5 featured-asset coupons (CIP-0104) and no rate to price them");
   });
 
-  it("says both when a round that mints featured-asset rewards also fails its sum", () => {
+  it("says both when a round with unpriced featured-asset coupons also fails its sum", () => {
     const rounds = dayOfRounds(DATE, 200001);
-    rounds[10] = { ...withAssets(rounds[10], "8", "0.5"), unclaimed_rewards_cc: "0" };
+    const split = rounds[10].split!;
+    rounds[10] = { ...rounds[10], split: { ...split, summary: { ...split.summary, featuredAssetCoupons: "8" } }, unclaimed_rewards_cc: "0" };
     const hold = computeDay(inputs({ roundsInRange: rounds, startedInDay: rounds })).series.issuance_cc.hold;
     expect(hold).toContain("round 200011 issuance is off by");
-    expect(hold).toContain("round 200011 mints 4.0000000000 CC of featured-asset rewards (CIP-0104)");
+    expect(hold).toContain("round 200011 has 8 featured-asset coupons (CIP-0104) and no rate to price them");
   });
 
   it("holds a frozen supply and a count that jumps", () => {

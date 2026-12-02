@@ -21,7 +21,7 @@ import { runSupplyCollection } from "../src/scan-record/supply";
 
 const pg = await PGlite.create(".record-db");
 // The schema files are idempotent, so every run applies them.
-for (const file of ["plain-postgres-roles.sql", "schema.sql", "supply.sql"]) {
+for (const file of ["plain-postgres-roles.sql", "schema.sql", "schema-1.1.0.sql", "supply.sql"]) {
   await pg.exec(readFileSync(new URL(`../sql/${file}`, import.meta.url), "utf-8"));
 }
 const db: SqlClient = {

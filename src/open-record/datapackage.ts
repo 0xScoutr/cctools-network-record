@@ -5,7 +5,7 @@
  * timestamp of its own, so it changes only with the schema or the sources.
  */
 
-import { LICENSE, SCHEMA_VERSION, SERIES, SITE_RECORD_URL, TRADEMARK_NOTICE, licenseScopeFor, namesOnlyMirror } from "./contract";
+import { DAILY_COLUMNS, LICENSE, SCHEMA_VERSION, SERIES, SITE_RECORD_URL, TRADEMARK_NOTICE, licenseScopeFor, namesOnlyMirror } from "./contract";
 import { hostSourceTitle } from "./methodology";
 import { toJson } from "./render";
 
@@ -15,8 +15,27 @@ const f = (name: string, type: string, description: string, extra: Record<string
   name, type, description, ...extra,
 });
 
-const seriesFields = (): Field[] =>
-  SERIES.map((s) => f(s.name, s.kind === "count" ? "integer" : "number", s.description, { title: s.title, unit: s.unit }));
+/**
+ * daily.csv's fields in DAILY_COLUMNS order: a Frictionless reader matches fields to columns by position, and a series a
+ * minor version added comes after revised_at.
+ */
+const dailyFields = (): Field[] => {
+  const fixed: Record<string, Field> = {
+    date: f("date", "date", "UTC day D: the interval [D 00:00:00Z, D+1 00:00:00Z)."),
+    status: f("status", "string", "final, or provisional until the day settles.", { constraints: { enum: ["final", "provisional"] } }),
+    method: f("method", "string", "Method versions of the row's values, joined by +."),
+    revision: f("revision", "integer", "Published revisions of the row's values since release."),
+    revised_at: f("revised_at", "datetime", "Time of the row's latest published revision."),
+  };
+  for (const s of SERIES) {
+    fixed[s.name] = f(s.name, s.kind === "count" ? "integer" : "number", s.description, { title: s.title, unit: s.unit });
+  }
+  return DAILY_COLUMNS.map((name) => {
+    const field = fixed[name];
+    if (!field) throw new Error(`datapackage has no field for daily column ${name}`);
+    return field;
+  });
+};
 
 export function renderDatapackage(sourceHosts: string[], generationId: string): string {
   const csv = { format: "csv", mediatype: "text/csv", encoding: "utf-8" };
@@ -40,14 +59,7 @@ export function renderDatapackage(sourceHosts: string[], generationId: string): 
       {
         name: "daily", path: "daily.csv", ...csv,
         schema: {
-          fields: [
-            f("date", "date", "UTC day D: the interval [D 00:00:00Z, D+1 00:00:00Z)."),
-            f("status", "string", "final, or provisional until the day settles.", { constraints: { enum: ["final", "provisional"] } }),
-            ...seriesFields(),
-            f("method", "string", "Method versions of the row's values, joined by +."),
-            f("revision", "integer", "Published revisions of the row's values since release."),
-            f("revised_at", "datetime", "Time of the row's latest published revision."),
-          ],
+          fields: dailyFields(),
           primaryKey: ["date"],
           missingValues: [""],
         },

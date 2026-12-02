@@ -60,7 +60,7 @@ const SOURCE: Record<SeriesName, string> = {
   supply_cc: "GET /registry/metadata/v1/instruments, totalSupply; before 2026-09-02, POST /v2/state/acs, the initialAmount of every DSO-signed Amulet and LockedAmulet in the end-of-day (D+1 00:00Z) ACS snapshot, summed",
   net_supply_change_cc: "Derived from supply_cc",
   reference_price_usd: "ACS snapshot, OpenMiningRound amuletPrice",
-  issuance_cc: "Derived: the seven categories",
+  issuance_cc: "Derived: the eight categories",
   app_rewards_cc: "POST /v2/updates, AmuletRules_MiningRound_StartIssuing",
   validator_rewards_cc: "POST /v2/updates, AmuletRules_MiningRound_StartIssuing",
   sv_rewards_cc: "POST /v2/updates, AmuletRules_MiningRound_StartIssuing",
@@ -74,6 +74,8 @@ const SOURCE: Record<SeriesName, string> = {
   validator_licenses: "ACS snapshot, ValidatorLicense",
   app_reward_coupons: "POST /v2/updates, AmuletRules_MiningRound_StartIssuing summary, totalFeaturedAppRewardCoupons",
   validator_reward_coupons: "POST /v2/updates, AmuletRules_MiningRound_StartIssuing summary, totalValidatorRewardCoupons",
+  featured_asset_rewards_cc:
+    "POST /v2/updates, AmuletRules_MiningRound_StartIssuing summary optTotalFeaturedAssetRewardCoupons, times the IssuingMiningRound's optIssuancePerFeaturedAssetRewardCoupon",
 };
 
 const REASONS: Record<(typeof REASON_CODES)[number], string> = {
@@ -198,6 +200,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
         "A withdrawn value stays empty until a correction restores it: the daily jobs never put a withdrawn number back.",
         "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the end-of-day (D+1 00:00Z) ACS snapshot, whose sum of the initialAmount of every DSO-signed Amulet and LockedAmulet is the registry's supply); scan-rt-1 (reserved for the archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards collected rather than issued, so nothing from it is published).",
         `Backfill before the first public release (${RECORD_RELEASE_LABEL}) is part of release 0; revision counters start at 0 on release day.`,
+        "Schema 1.1.0 added featured_asset_rewards_cc. On each day already final when it shipped, its value was written once as a backfill revision: a measured 0, since no round before 2026-12-01 14:00 UTC carries featured-asset rewards.",
       ],
     },
     {
@@ -205,7 +208,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
       title: "Downloads and license",
       paragraphs: [
         `Files: ${STATIC_FILES.filter((p) => p !== "methodology.json").map((p) => `${OPEN_BASE_URL}${p}`).join(", ")}, one file per day at ${OPEN_BASE_URL}days/YYYY-MM-DD.json, and ${OPEN_BASE_URL}status.json. No key, no cookie.`,
-        `Schema ${SCHEMA_VERSION}. An added column is a minor version on the same path; a rename, removal or change of unit is a new major version at /v2/, and /v1/ keeps serving for at least six months.`,
+        `Schema ${SCHEMA_VERSION}. An added column is a minor version on the same path; a rename, removal or change of unit is a new major version at /v2/, and /v1/ keeps serving for at least six months. 1.1.0 added featured_asset_rewards_cc as the last column of daily.csv, after revised_at.`,
         `Data and this text: ${LICENSE.title} (${LICENSE.path}). Attribution: ${ATTRIBUTION}.`,
         licenseScopeFor(hostList),
         "These daily files are permanently free and keyless. Paid products are sold on freshness, granularity and support, never on access to the daily facts.",
@@ -236,10 +239,11 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
       paragraphs: [
         "The reference price is the Super Validators' voted price, not a market price.",
         "Issuance is what the rounds schedule, not minted supply: unclaimed rewards are not minted and some shares are minted only when claimed, so net supply change can be negative or larger than a day's issuance.",
-        "Burn is not in schema 1.0.0: the CC burned on traffic each day is measured from the daily ACS snapshots at https://api.cctools.network/api/open/network-history/v1/daily.csv and joins the record as a new column. Transaction counts stay out of the record: counting all synchronizer transactions depends on Mediator metadata (see What each series depends on).",
+        `Burn is not in schema ${SCHEMA_VERSION}: the CC burned on traffic each day is measured from the daily ACS snapshots at https://api.cctools.network/api/open/network-history/v1/daily.csv and joins the record as a new column. Transaction counts stay out of the record: counting all synchronizer transactions depends on Mediator metadata (see What each series depends on).`,
         "Reward coupon totals before the forward collector's first full day were read back from the StartIssuing exercises in Scan's update history on 2026-11-24, since the round-totals archive does not carry them. A coupon total is a sum of coupon amounts, not a count of apps, validators or transactions.",
         "Supply before 2026-09-02 is summed from each day's end-of-day (D+1 00:00Z) ACS snapshot, the initialAmount of every DSO-signed Amulet and LockedAmulet, since the registry serves only its current reading; those days are published only once the sums for 2026-09-02 and 2026-09-03 equal the registry's own readings of those days, to all 10 places.",
         `${mirror ? "Single operator until a second Super Validator source is added." : "No value is cross-checked against a second operator."} App rewards and app reward coupons change method when the network switches reward versions (CIP-104).`,
+        "Featured-asset rewards (CIP-0104) exist from Splice 0.10.x, on MainNet from 2026-12-01 14:00 UTC. app_rewards_cc never includes them.",
       ],
     },
     {

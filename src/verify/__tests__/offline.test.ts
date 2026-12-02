@@ -6,12 +6,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { SERIES_NAMES } from "../../open-record/contract";
+import { ADDED_SERIES, SERIES_NAMES, type SeriesName } from "../../open-record/contract";
 import { configureScan } from "../../runtime/scan-settings";
 import { liveScanApi } from "../../scan-record/scan-client";
 import { dirPublished, type PublishedSource } from "../published";
 import { readTape, replayFetch, VERIFY_SCAN_CLASS } from "../tape";
 import { verifyDay } from "../verify";
+import { renderedNow } from "./helpers/rendered-now";
 
 const DIR = join(process.cwd(), "fixtures", "verify", "2026-10-25");
 const meta = JSON.parse(readFileSync(join(DIR, "meta.json"), "utf-8")) as {
@@ -39,35 +40,31 @@ afterEach(() => {
 });
 
 describe("the offline verify of the recorded day", () => {
-  it("passes: the files are the served ones, render back byte for byte and re-derive from the recorded Scan answers", async () => {
+  it("passes: the files are the served ones, re-derive from the recorded Scan answers, and say which schema rendered them", async () => {
     const { report, replay } = await run(dirPublished(DIR));
     expect(report.checks.filter((c) => c.status === "fail")).toEqual([]);
     expect(report.passed).toBe(true);
     expect(replay.unused()).toBe(0);
-    // methodology.json and datapackage.json carry prose rendered from the code, which these copies of 2026-10-27
-    // predate (the Scan host operator's facts were dated on 2026-11-04): a difference in that prose alone is a
-    // warning, and what they state about the data must still match, or the check above would have failed.
-    const prose = ["methodology.json", "datapackage.json"];
-    for (const part of ["files", "render"] as const) {
-      for (const c of report.checks.filter((x) => x.part === part && !(part === "render" && prose.includes(x.name)))) expect(c.status, c.name).toBe("ok");
-    }
-    for (const name of prose) {
-      expect(report.checks.find((x) => x.part === "files" && x.name === name)?.status, name).toBe("ok");
-      const render = report.checks.find((x) => x.part === "render" && x.name === name);
-      expect(render?.status, name).toBe("warn");
-      // The first difference is the one expected: in datapackage.json the operator's facts, dated since 2026-11-04; in
-      // methodology.json, since the deployment's change of 30/11/2026, the supply_cc row, which says its days before
-      // 2026-09-02 are summed from the ACS snapshot and comes before the coupon fields' row (29/11/2026) and the
-      // operator's facts there. A prose change above it fails here.
-      const first = name === "methodology.json" ? "whose totalSupplyAsOf is that instant. Before" : "its site, read on 2026-09-";
-      expect(render?.detail, name).toContain(first);
+    for (const c of report.checks.filter((x) => x.part === "files")) expect(c.status, c.name).toBe("ok");
+    // The day was recorded under schema 1.0.0. The files 1.1.0 renders the same (the rows) are compared byte for
+    // byte; every other one differs at least by its version or the added series, which is a warning naming both.
+    const render = report.checks.filter((x) => x.part === "render");
+    expect(render.filter((c) => c.status === "ok").map((c) => c.name)).toEqual(["values.csv", "revisions.csv"]);
+    for (const c of render.filter((x) => x.status !== "ok")) {
+      expect(c.status, c.name).toBe("warn");
+      expect(c.detail, c.name).toContain("published under schema 1.0.0 and rendered under 1.1.0");
     }
     // Every value Scan can serve again is re-derived from it; the two supply
-    // series are reported apart, as inputs (supply_cc) and arithmetic on them.
+    // series are reported apart, as inputs (supply_cc) and arithmetic on them,
+    // and a series 1.0.0 did not have apart again, with what Scan gives for it.
     const supply = ["supply_cc", "net_supply_change_cc"];
     const scan = report.checks.filter((x) => x.part === "scan" && (SERIES_NAMES as readonly string[]).includes(x.name));
     expect(scan.map((c) => c.name).sort()).toEqual(SERIES_NAMES.filter((s) => !supply.includes(s)).sort());
-    for (const c of scan) expect(c.status, c.name).toBe("ok");
+    for (const c of scan.filter((x) => !ADDED_SERIES.includes(x.name as SeriesName))) expect(c.status, c.name).toBe("ok");
+    expect(scan.find((c) => c.name === "featured_asset_rewards_cc")).toMatchObject({
+      status: "info",
+      detail: "not in schema 1.0.0, which the day file was published under; re-derived 0.0000000000",
+    });
     expect(report.checks.filter((x) => x.part === "supply").map((c) => [c.name, c.status])).toEqual([
       ["supply_cc", "info"],
       ["net_supply_change_cc", "ok"],
@@ -77,12 +74,14 @@ describe("the offline verify of the recorded day", () => {
   it("fails a day file whose value was changed after it was served", async () => {
     const real = dirPublished(DIR);
     const day = `days/${meta.date}.json`;
+    // The day file as this code renders the recorded rows, so its render check compares under one schema version.
+    const current = await renderedNow(real, meta.date, day);
     const tampered: PublishedSource = {
       origin: real.origin,
       async get(path) {
         const f = await real.get(path);
         if (!f || path !== day) return f;
-        const doc = JSON.parse(f.body);
+        const doc = JSON.parse(current);
         doc.values.app_rewards_cc.value = "15688736.6819201123";
         return { ...f, body: `${JSON.stringify(doc, null, 2)}\n` };
       },

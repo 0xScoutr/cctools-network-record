@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ADDED_SERIES,
   COUPON_SERIES,
   CURSOR_BACKFILL,
   CURSOR_FORWARD,
@@ -12,6 +13,7 @@ import {
   REASON_CODES,
   RECORD_SQLSTATE,
   REVISION_KINDS,
+  SCHEMA_VERSION,
   SERIES,
   SERIES_NAMES,
   TRADEMARK_NOTICE,
@@ -27,8 +29,9 @@ import {
   settledDueDate,
 } from "../contract";
 
-describe("open record contract, schema 1.0.0", () => {
-  it("publishes daily.csv columns in their published order", () => {
+describe("open record contract, schema 1.1.0", () => {
+  it("publishes daily.csv columns in their published order, the 1.0.0 columns where they were and 1.1.0's after them", () => {
+    expect(SCHEMA_VERSION).toBe("1.1.0");
     expect(DAILY_COLUMNS).toEqual([
       "date", "status", "first_round", "last_round", "rounds", "supply_cc", "net_supply_change_cc",
       "reference_price_usd", "issuance_cc", "app_rewards_cc", "validator_rewards_cc", "sv_rewards_cc",
@@ -36,7 +39,18 @@ describe("open record contract, schema 1.0.0", () => {
       "super_validators", "sv_voting_threshold", "featured_apps", "validator_licenses",
       "app_reward_coupons", "validator_reward_coupons",
       "method", "revision", "revised_at",
+      "featured_asset_rewards_cc",
     ]);
+  });
+
+  it("adds a series only at the end, marked with the version that added it", () => {
+    expect([...ADDED_SERIES]).toEqual(["featured_asset_rewards_cc"]);
+    expect(SERIES_NAMES.slice(-ADDED_SERIES.length)).toEqual([...ADDED_SERIES]);
+    const def = SERIES.find((s) => s.name === "featured_asset_rewards_cc");
+    expect(def && "since" in def ? def.since : undefined).toBe("1.1.0");
+    expect(def?.unit).toBe("CC");
+    expect(def?.description).toContain("optTotalFeaturedAssetRewardCoupons x optIssuancePerFeaturedAssetRewardCoupon");
+    expect(def?.description).toContain("Not part of app_rewards_cc");
   });
 
   it("publishes the StartIssuing coupon totals as decimals, apart from the issuance categories", () => {
@@ -74,11 +88,12 @@ describe("open record contract, schema 1.0.0", () => {
     }
   });
 
-  it("names the seven issuance categories that sum to issuance_cc", () => {
+  it("names the eight issuance categories that sum to issuance_cc", () => {
     expect([...ISSUANCE_CATEGORIES].sort()).toEqual(
       ["app_rewards_cc", "dev_fund_cc", "faucet_rewards_cc", "sv_rewards_cc",
-        "unclaimed_rewards_cc", "unfeatured_app_rewards_cc", "validator_rewards_cc"].sort(),
+        "unclaimed_rewards_cc", "unfeatured_app_rewards_cc", "validator_rewards_cc", "featured_asset_rewards_cc"].sort(),
     );
+    expect(SERIES.find((s) => s.name === "issuance_cc")?.description).toContain("the sum of the eight category columns");
     for (const c of ISSUANCE_CATEGORIES) expect(SERIES_NAMES).toContain(c);
   });
 

@@ -27,7 +27,7 @@ const sql = (name: string) => readFileSync(join(process.cwd(), "sql", name), "ut
 
 async function freshDb(): Promise<PGlite> {
   const db = await PGlite.create();
-  for (const f of ["plain-postgres-roles.sql", "schema.sql", "supply.sql"]) await db.exec(sql(f));
+  for (const f of ["plain-postgres-roles.sql", "schema.sql", "schema-1.1.0.sql", "supply.sql"]) await db.exec(sql(f));
   return db;
 }
 
@@ -52,6 +52,7 @@ async function seed(store: RecordStore, setSupply: (instant: string, value: stri
       issuance_config: r.issuance_config, app_rewards_cc: r.app_rewards_cc, validator_rewards_cc: r.validator_rewards_cc,
       sv_rewards_cc: r.sv_rewards_cc, dev_fund_cc: r.dev_fund_cc, faucet_rewards_cc: r.faucet_rewards_cc,
       unfeatured_app_rewards_cc: r.unfeatured_app_rewards_cc, unclaimed_rewards_cc: r.unclaimed_rewards_cc,
+      featured_asset_rewards_cc: r.featured_asset_rewards_cc,
       split: r.split, issuing_contract_id: r.issuing_contract_id, update_id: r.update_id, migration_id: r.migration_id,
       source_host: r.source_host, method: r.method, repaired: r.repaired,
     })),
@@ -84,6 +85,20 @@ describe("sql/schema.sql in Postgres", () => {
     });
     const counts = (await db.query(check.slice(end).replace(/--.*$/gm, "").trim())).rows;
     expect(counts).toEqual([{ values_left: 0, revisions_left: 0, gaps_left: 0 }]);
+    await db.close();
+  });
+
+  it("schema-1.1.0.sql fills featured_asset_rewards_cc of the rounds stored before it from their split, as rounds.ts prices it", async () => {
+    const db = await PGlite.create();
+    for (const f of ["plain-postgres-roles.sql", "schema.sql"]) await db.exec(sql(f));
+    const insert = "insert into network_record_rounds (round, split, source_host, method) values ($1, $2, 'h', 'scan-1')";
+    await db.query(insert, [1, { summary: { featuredAssetCoupons: "1200.5" }, rates: { featuredAsset: "0.25" } }]);
+    await db.query(insert, [2, { summary: {}, rates: {} }]);
+    await db.query(insert, [3, null]);
+    await db.exec(sql("schema-1.1.0.sql"));
+    const rows = (await db.query("select round, featured_asset_rewards_cc::text as v from network_record_rounds order by round")).rows;
+    // A measured 0 for a split without the fields; no amount at all for a row without a split.
+    expect(rows).toEqual([{ round: 1, v: "300.12500000000000000000" }, { round: 2, v: "0.00000000000000000000" }, { round: 3, v: null }]);
     await db.close();
   });
 });

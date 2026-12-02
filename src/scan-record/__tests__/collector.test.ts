@@ -186,6 +186,8 @@ describe("runForwardCollection", () => {
       update_id: "1220f8518aa9",
       app_rewards_cc: "112062.40486338091017470402",
       unclaimed_rewards_cc: "19153.49245086550000000000",
+      // Schema 1.1.0's eighth category, a measured 0 for a round whose StartIssuing carries no CIP-0104 field.
+      featured_asset_rewards_cc: "0.00000000000000000000",
       method: "scan-1",
       repaired: false,
     });

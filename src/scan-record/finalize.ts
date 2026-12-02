@@ -81,6 +81,7 @@
  */
 
 import {
+  ADDED_SERIES,
   CURSOR_FORWARD,
   CURSOR_OVERRIDES,
   CURSOR_SNAPSHOT,
@@ -363,6 +364,18 @@ export async function finalizeDate(
 
         if (c.value == null && !c.gap) {
           series[name] = { state: "unexplained", reason: "null with no gap reason" };
+          continue;
+        }
+
+        // A series a later schema version added, with no row on a day that already has final rows: the day was
+        // published without it, so its value is written once, as a revision, by that version's history script
+        // (contract.ts ADDED_SERIES). A revision-0 row written here would change a published day with no revision
+        // logged. Alarmed until the script has run.
+        if (!e && ADDED_SERIES.includes(name) && existing.some((v) => v.status === "final")) {
+          series[name] = {
+            state: "unexplained",
+            reason: "added by a later schema version after the day had final values; its history script writes it",
+          };
           continue;
         }
 
