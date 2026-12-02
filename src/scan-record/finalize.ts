@@ -81,6 +81,7 @@
  */
 
 import {
+  ADDED_SERIES,
   CURSOR_FORWARD,
   CURSOR_OVERRIDES,
   CURSOR_SNAPSHOT,
@@ -364,6 +365,24 @@ export async function finalizeDate(
         if (c.value == null && !c.gap) {
           series[name] = { state: "unexplained", reason: "null with no gap reason" };
           continue;
+        }
+
+        // A series a later schema version added, with no row on a day whose issuance_cc is already final: the column is
+        // added with no revision (owner, 02/12/2026), so only what the published split already implies may be written:
+        // a measured 0 beside a final issuance, or a final null beside a final null issuance. Anything else (a round of
+        // the day not read yet, a held amount, an amount above 0 that the published categories leave out) would change
+        // a published day without a revision: alarmed, never written.
+        const issuance = byName.get("issuance_cc");
+        if (!e && ADDED_SERIES.includes(name) && issuance?.status === "final") {
+          const implied =
+            issuance.value == null ? c.value == null : c.value != null && !c.hold && sameFinalValue(c.value, "0");
+          if (!implied) {
+            series[name] = {
+              state: "unexplained",
+              reason: `added by a later schema version to a day whose issuance is final, and computed as ${c.value ?? "null"}${c.hold ? ` (${c.hold})` : ""}: only a measured 0 beside it is written`,
+            };
+            continue;
+          }
         }
 
         const status: ValueStatus = c.hold

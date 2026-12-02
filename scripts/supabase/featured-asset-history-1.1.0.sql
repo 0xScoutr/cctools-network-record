@@ -4,16 +4,18 @@
 --
 -- Every such day gets the new column as a measured 0, with no revision: no published value changes, so the day keeps
 -- its revision number, its citation and its notes, and revisions.csv is untouched. finalize writes the column the same
--- way on the days of its window (src/scan-record/finalize.ts); this script writes it on every older day, once, and
--- publishRecord renders nothing until no day whose issuance is final lacks it (src/open-record/publish.ts
--- daysAwaitingAddedSeries). It is the CCTools deployment's own history script, the same code; "migration 00557" in its
--- messages is sql/schema-1.1.0.sql here.
+-- way on the days of its window, and only a measured 0 (or a null beside a null issuance) there
+-- (src/scan-record/finalize.ts); this script writes it on every older day, once, and publishRecord renders nothing until
+-- no day whose issuance is final lacks it (src/open-record/publish.ts daysAwaitingAddedSeries). It is the CCTools
+-- deployment's own history script, the same code; "migration 00557" in its messages is sql/schema-1.1.0.sql here.
 --
--- Run it after sql/schema-1.1.0.sql is applied and the 1.1.0 code is in place, outside the jobs' minutes (finalize at
--- :35, render at :40, the snapshot backfill in the early hours, as the README schedules them). One DO block, a DRY RUN
--- by default: it ends by raising an error, so Postgres rolls back everything it did whatever the client does, and the
--- report travels in the notices and the error message. For the run that writes, change v_apply to true; a guard that
--- fails raises and the whole block rolls back. Running it again finds no day to write and changes nothing.
+-- Run it after sql/schema-1.1.0.sql is applied and the 1.1.0 collector has stored a round (it refuses before: until
+-- then finalize alarms on the days of its window whose rounds a 1.0.0 collector stored without the column), outside the
+-- jobs' minutes (finalize at :35, render at :40, the snapshot backfill in the early hours, as the README schedules
+-- them), and before the next finalize. One DO block, a DRY RUN by default: it ends by raising an error, so Postgres
+-- rolls back everything it did whatever the client does, and the report travels in the notices and the error message.
+-- For the run that writes, change v_apply to true; a guard that fails raises and the whole block rolls back. Running it
+-- again finds no day to write and changes nothing.
 --
 -- Per target day (on or after 2026-03-26, the record's first date; issuance_cc final; no featured_asset_rewards_cc row):
 --   issuance_cc with a value  every round from first_round to last_round is stored with its split and a
@@ -62,6 +64,20 @@ begin
         where table_schema = 'public' and table_name = 'network_record_rounds' and column_name = v_series
      ) then
     raise exception 'migration 00557 is not applied: network_record_rounds has no % column', v_series;
+  end if;
+
+  -- The 1.1.0 collector writes the column on every round it stores: until the newest round with a split has it, that
+  -- code is not live yet, and finalize would still meet rounds the 1.0.0 collector stores without it.
+  if exists (
+       select 1
+         from (select featured_asset_rewards_cc
+                 from public.network_record_rounds
+                where split is not null
+                order by round desc
+                limit 1) newest
+        where newest.featured_asset_rewards_cc is null
+     ) then
+    raise exception 'the 1.1.0 collector has stored no round yet (the newest round has no %): run after the 1.1.0 restart, once a round has started issuing', v_series;
   end if;
 
   -- 1. The rounds a pre-1.1.0 collector stored after sql/schema-1.1.0.sql, with the column null: the same idempotent fill.

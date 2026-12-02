@@ -233,6 +233,11 @@ describe("scripts/supabase/featured-asset-history-1.1.0.sql in Postgres", () => 
         .replace(/\r\n/g, "\n")
         .replace("if v_minute between 30 and 44 or v_hhmm between 150 and 610 then", "if false then");
       expect(script).toContain("if false then");
+      // A round a 1.0.0 collector stored last (the column null): the script refuses until a 1.1.0 collector stores one.
+      const newest = "(select max(round) from network_record_rounds where split is not null)";
+      await db.query(`update network_record_rounds set featured_asset_rewards_cc = null where round = ${newest}`);
+      await expect(db.exec(script)).rejects.toMatchObject({ message: expect.stringContaining("the 1.1.0 collector has stored no round yet") });
+      await db.query(`update network_record_rounds set featured_asset_rewards_cc = 0 where round = ${newest}`);
       await expect(db.exec(script)).rejects.toMatchObject({ message: "DRY RUN (rolled back): 1 zeros, 0 gap days, 0 rounds filled" });
       expect((await db.query("select 1 from network_record_values where series = 'featured_asset_rewards_cc'")).rows).toEqual([]);
       const dirtyAt = async () =>

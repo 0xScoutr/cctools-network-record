@@ -434,6 +434,7 @@ describe("scripts/supabase/featured-asset-history-1.1.0.sql (the 1.1.0 history, 
       "is not the sum of its seven final categories",
       "issuance_cc is a final null with no open gap to copy",
       "migration 00557 is not applied",
+      "the 1.1.0 collector has stored no round yet",
     ]) {
       expect(code, guard).toContain(guard);
     }
@@ -442,7 +443,7 @@ describe("scripts/supabase/featured-asset-history-1.1.0.sql (the 1.1.0 history, 
     expect(quoted(listed?.[1] ?? "")).toEqual(sorted(ISSUANCE_CATEGORIES.filter((c) => !ADDED_SERIES.includes(c))));
   });
 
-  it("takes the days finalize and the render leave to it: issuance_cc final, the series missing", () => {
+  it("takes the days the render waits on: issuance_cc final, the series missing", () => {
     expect(code).toMatch(/and v\.series = 'issuance_cc'\s+and v\.status = 'final'\s+and not exists/);
   });
 

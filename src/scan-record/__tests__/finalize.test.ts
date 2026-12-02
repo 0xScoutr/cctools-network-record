@@ -95,6 +95,42 @@ describe("finalizeDate", () => {
     expect(settled.wrote).toBe(0);
   });
 
+  it("writes nothing but a measured 0 of the added series beside a final issuance: a round not read, or an amount, is alarmed", async () => {
+    const m = seeded();
+    await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T02:35:00Z"), ...ctx });
+    m.state.values.delete(`${DATE}|featured_asset_rewards_cc`);
+    const revisionsBefore = m.state.revisions.length;
+
+    // A round the 1.0.0 collector stored after migration 00557, with the column null: the day reads as a missed round.
+    const r139 = m.state.rounds.get(200139)!;
+    m.state.rounds.set(200139, { ...r139, featured_asset_rewards_cc: null });
+    const unread = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T03:35:00Z"), ...ctx });
+    expect(unread.series.featured_asset_rewards_cc.state).toBe("unexplained");
+    expect(unread.series.featured_asset_rewards_cc.reason).toContain("computed as null");
+    expect(value(m, "featured_asset_rewards_cc")).toBeUndefined();
+    expect(m.state.gaps.some((g) => g.series === "featured_asset_rewards_cc")).toBe(false);
+
+    // A round carrying featured-asset rewards on a day published without them: never written as if it were the column.
+    const split = r139.split!;
+    m.state.rounds.set(200139, {
+      ...r139,
+      split: { ...split, summary: { ...split.summary, featuredAssetCoupons: "1200.5" }, rates: { ...split.rates, featuredAsset: "0.25" } },
+      featured_asset_rewards_cc: "300.125",
+      unclaimed_rewards_cc: (Number(r139.unclaimed_rewards_cc) - 300.125).toFixed(20),
+    });
+    const paid = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T04:35:00Z"), ...ctx });
+    expect(paid.series.featured_asset_rewards_cc.state).toBe("unexplained");
+    expect(paid.series.featured_asset_rewards_cc.reason).toContain("computed as 300.1250000000");
+    expect(value(m, "featured_asset_rewards_cc")).toBeUndefined();
+
+    // The round as the 1.1.0 collector stores it: the measured 0 goes in, at revision 0, and nothing is a revision.
+    m.state.rounds.set(200139, r139);
+    const filled = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T05:35:00Z"), ...ctx });
+    expect(filled.series.featured_asset_rewards_cc.state).toBe("final");
+    expect(value(m, "featured_asset_rewards_cc")).toMatchObject({ value: "0.0000000000", status: "final", revision: 0 });
+    expect(m.state.revisions).toHaveLength(revisionsBefore);
+  });
+
   it("writes the added series with the split on a day whose issuance is held, though its other series are final", async () => {
     const m = seeded();
     // One round's unclaimed amount misread: the sum gate holds every round series, the snapshot series go final.
