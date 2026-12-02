@@ -313,9 +313,11 @@ idempotent), then run `sql/check-schema.sql` once, which must fail with
 `RECORD CHECK (rolled back): all checks ok`. A database that already holds
 days whose issuance went final under schema 1.0.0 also runs
 `scripts/supabase/featured-asset-history-1.1.0.sql` once, after
-`sql/schema-1.1.0.sql` and the 1.1.0 code: until it has, the render publishes
-nothing (`publish.ts`, `daysAwaitingAddedSeries`). It is a dry run unless
-edited, and its header says what it checks and writes.
+`sql/schema-1.1.0.sql` and the 1.1.0 code. It adds the new column to those
+days as a final 0 with no revision (finalize does the same only on the days
+of its window), and until it has, the render publishes nothing (`publish.ts`,
+`daysAwaitingAddedSeries`). It is a dry run unless edited, and its header
+says what it checks and writes.
 
 The runtime seams default to one process: `runtime/shared-cache.ts` (the Scan
 gate, the call queue, the Super Validators' one place in flight and the job

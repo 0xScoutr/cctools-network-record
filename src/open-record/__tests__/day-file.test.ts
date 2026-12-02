@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ATTRIBUTION, LICENSE_SCOPE, LICENSE_SCOPE_ANY_HOST, RECORD_FIRST_DATE, addDays, type DayFile, type RevisionRow, type SeriesName, type ValueRow } from "../contract";
+import { ATTRIBUTION, LICENSE_SCOPE, LICENSE_SCOPE_ANY_HOST, RECORD_FIRST_DATE, addDays, type DayFile, type SeriesName, type ValueRow } from "../contract";
 import { citationFor, dayNotes, formatDayLong, formatDayShort, renderDayFile } from "../day-file";
 import { MISSING_DAY_REASON, buildModel, toJson, type RecordModel } from "../render";
 import { fullDay, gapRow, revisionRow } from "./helpers/rows";
@@ -226,16 +226,13 @@ describe("a day file already published", () => {
   // days/2026-10-25.json as served on 2026-10-27, generation g20261027T004001Z (the offline verify's copy), under schema 1.0.0.
   const raw = readFileSync(join(process.cwd(), "fixtures/verify/2026-10-25/published/days/2026-10-25.json"), "utf-8").replace(/\r\n/g, "\n");
   const published = JSON.parse(raw) as DayFile;
-  // Schema 1.1.0 on a day already final: featured_asset_rewards_cc written once as a backfill revision of 0, with
-  // issuance_cc's method, source host and as_of (ADDED_SERIES in contract.ts).
-  const ADDED_AT = "2026-12-03T14:05:00Z";
-  const ADDED_REASON =
-    "Schema 1.1.0 added featured_asset_rewards_cc (CIP-0104 featured-asset rewards, Splice 0.10.x). No round of this day carries them: a measured 0.";
+  // Schema 1.1.0 on a day already final (scripts/supabase/featured-asset-history-1.1.0.sql): featured_asset_rewards_cc
+  // added as a final 0 with issuance_cc's method, source host and as_of, and no revision (ADDED_SERIES in contract.ts).
   const issuance = published.values.issuance_cc;
   const rowsOf = (hostOf: (series: string) => string | null): ValueRow[] =>
     [
       ...Object.entries(published.values),
-      ["featured_asset_rewards_cc", { ...issuance, value: "0.0000000000", revision: 1, revised_at: ADDED_AT }] as const,
+      ["featured_asset_rewards_cc", { ...issuance, value: "0.0000000000" }] as const,
     ].map(([series, v]) => ({
       date: published.date,
       series: series as SeriesName,
@@ -249,42 +246,36 @@ describe("a day file already published", () => {
       revision: v?.revision ?? 0,
       revised_at: v?.revised_at ?? null,
     })) as ValueRow[];
-  const added: RevisionRow = {
-    date: published.date, series: "featured_asset_rewards_cc", old_value: null, new_value: "0.0000000000",
-    kind: "backfill", reason: ADDED_REASON, method: "scan-1", revised_at: ADDED_AT,
-  };
   const modelOf = (rows: ValueRow[], next = fullDay("2026-10-26")) =>
     buildModel(
       [...fullDay("2026-10-24"), ...rows, ...next],
       published.gaps.map((g) => ({ ...g, date: published.date })) as never,
-      [added],
+      [],
     );
   const render = (rows: ValueRow[]) => renderDayFile(modelOf(rows), published.date, published.generation_id);
   /**
-   * The published file as 1.1.0 renders it: the schema version, the added series, the day's revision and the citation
-   * that names them change, and nothing else does (the license words, the provenance, the gaps).
+   * The published file as 1.1.0 renders it: only the schema version (in the file and its citation) and the added series
+   * change. The day's revision, its revisions, its as-of time, the license words and the gaps stay as published, so a
+   * citation of the day and a note written for its revision still hold.
    */
   const expected = toJson({
     ...published,
     schema_version: "1.1.0",
-    revision: 1,
-    revised_at: ADDED_AT,
-    values: {
-      ...published.values,
-      featured_asset_rewards_cc: { ...issuance, value: "0.0000000000", revision: 1, revised_at: ADDED_AT },
-    },
-    revisions: [{ series: added.series, old_value: null, new_value: "0.0000000000", kind: "backfill", reason: ADDED_REASON, method: "scan-1", revised_at: ADDED_AT }],
+    values: { ...published.values, featured_asset_rewards_cc: { ...issuance, value: "0.0000000000" } },
     citation: {
       ...published.citation,
-      plain: published.citation.plain.replace("revision 0.", "revision 1."),
-      bibtex: published.citation.bibtex.replace("Revision 0; schema 1.0.0;", "Revision 1; schema 1.1.0;"),
+      bibtex: published.citation.bibtex.replace("Revision 0; schema 1.0.0;", "Revision 0; schema 1.1.0;"),
       dataset: published.citation.dataset.replace("schema 1.0.0", "schema 1.1.0"),
     },
   });
 
-  it("changes under 1.1.0 only in the schema version, the added series and the revision that wrote it", () => {
+  it("changes under 1.1.0 only in the schema version and the added series: no revision, the same day revision", () => {
     expect(expected).not.toBe(raw);
     expect(render(rowsOf(() => null))).toBe(expected);
+    const day = JSON.parse(expected) as DayFile;
+    expect(day.revision).toBe(published.revision);
+    expect(day.revisions).toEqual(published.revisions);
+    expect(day.citation.plain).toBe(published.citation.plain);
   });
 
   it("keeps the words of a past day read from api.cantonnodes.com after another day reads a Super Validator", () => {

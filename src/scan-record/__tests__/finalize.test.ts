@@ -72,24 +72,24 @@ describe("finalizeDate", () => {
     expect(m.state.gaps.find((g) => g.series === "app_rewards_cc")?.status).toBe("backfill_planned");
   });
 
-  it("never writes a series a later schema added onto a day that is already final: unexplained until its history script runs", async () => {
+  it("adds the series a later schema added to a day that is already final as a final value, with no revision (owner, 02/12)", async () => {
     const m = seeded();
     await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T02:35:00Z"), ...ctx });
     // The day as schema 1.0.0 published it: every series final but the one 1.1.0 added.
     m.state.values.delete(`${DATE}|featured_asset_rewards_cc`);
     m.state.dirtyAt = null;
+    const revisionsBefore = m.state.revisions.length;
     const r = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T03:35:00Z"), ...ctx });
-    expect(r.series.featured_asset_rewards_cc).toMatchObject({ state: "unexplained" });
-    expect(r.series.featured_asset_rewards_cc.reason).toContain("after the day's issuance was final; its history script writes it");
-    expect(value(m, "featured_asset_rewards_cc")).toBeUndefined();
-    expect(r.wrote).toBe(0);
-    expect(m.state.dirtyAt).toBeNull();
-
-    // The history script's write: a final null, filled by a backfill revision of 0. The next run settles it.
-    m.state.values.set(`${DATE}|featured_asset_rewards_cc`, {
-      ...value(m, "issuance_cc")!, series: "featured_asset_rewards_cc", value: "0.0000000000", revision: 1,
-      revised_at: "2026-12-03T14:05:00.000Z",
+    expect(r.series.featured_asset_rewards_cc).toMatchObject({ state: "final" });
+    expect(value(m, "featured_asset_rewards_cc")).toMatchObject({
+      value: "0.0000000000", status: "final", revision: 0, source_host: value(m, "issuance_cc")!.source_host,
     });
+    // No published value changed: nothing is logged as a revision.
+    expect(m.state.revisions).toHaveLength(revisionsBefore);
+    expect(m.state.dirtyAt).toBe("2026-10-06T03:35:00.000Z");
+
+    // As the history script writes it on an older day: the next run finds it settled and writes nothing.
+    m.state.dirtyAt = null;
     const settled = await finalizeDate(DATE, { store: m.store, now: at("2026-10-06T04:35:00Z"), ...ctx });
     expect(settled.series.featured_asset_rewards_cc).toMatchObject({ state: "final" });
     expect(settled.wrote).toBe(0);

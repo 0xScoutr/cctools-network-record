@@ -2,11 +2,12 @@
 -- src/open-record/contract.ts ADDED_SERIES), for a database that already holds days whose issuance_cc went final under
 -- schema 1.0.0. A database that starts on 1.1.0 never needs it.
 --
--- On such a day finalize never writes the added series (src/scan-record/finalize.ts reports it as unexplained) and
--- publishRecord renders nothing while one is left (src/open-record/publish.ts daysAwaitingAddedSeries): this script is
--- the one writer of those days, once, and every one of them shows the series as a measured 0 written as a revision of
--- that day. It is the CCTools deployment's own history script, the same code; "migration 00557" in its messages is
--- sql/schema-1.1.0.sql here.
+-- Every such day gets the new column as a measured 0, with no revision: no published value changes, so the day keeps
+-- its revision number, its citation and its notes, and revisions.csv is untouched. finalize writes the column the same
+-- way on the days of its window (src/scan-record/finalize.ts); this script writes it on every older day, once, and
+-- publishRecord renders nothing until no day whose issuance is final lacks it (src/open-record/publish.ts
+-- daysAwaitingAddedSeries). It is the CCTools deployment's own history script, the same code; "migration 00557" in its
+-- messages is sql/schema-1.1.0.sql here.
 --
 -- Run it after sql/schema-1.1.0.sql is applied and the 1.1.0 code is in place, outside the jobs' minutes (finalize at
 -- :35, render at :40, the snapshot backfill in the early hours, as the README schedules them). One DO block, a DRY RUN
@@ -17,26 +18,21 @@
 -- Per target day (on or after 2026-03-26, the record's first date; issuance_cc final; no featured_asset_rewards_cc row):
 --   issuance_cc with a value  every round from first_round to last_round is stored with its split and a
 --                             featured_asset_rewards_cc of 0, and issuance_cc equals the sum of the other seven
---                             categories; then a final null row, filled by revise_network_record() as a backfill of 0
---                             with issuance_cc's method, source host and as_of (the same rounds, read once).
+--                             categories; then a final row of 0 with issuance_cc's method, source host and as_of (the
+--                             same rounds, read once), revision 0.
 --   issuance_cc null          the day's rounds were not all captured (round_missed): a final null row with issuance_cc's
 --                             open gaps copied as they are (detected_at included; never a withdrawal), so whatever
 --                             fills the other categories later fills this one too.
 -- A day whose issuance is not final yet is finalize's: it writes the series with the rest of the split.
---
--- Point of no return: once this has written, 1.0.0 code cannot render the record (its seriesDef throws on these
--- revisions), so a rollback goes forward, never back to 1.0.0.
+-- When it writes, it marks the render cursor dirty (scan_record_cursor 'render'), so the next render publishes the column.
 --
 -- Pinned by src/open-record/__tests__/migration-contract.test.ts.
-
 
 do $history$
 declare
   -- Set to true only for the run that writes.
   v_apply      constant boolean := false;
   v_series     constant text := 'featured_asset_rewards_cc';
-  v_reason     constant text :=
-    'Schema 1.1.0 added featured_asset_rewards_cc (CIP-0104 featured-asset rewards, Splice 0.10.x). No round of this day carries them: a measured 0.';
   v_categories constant text[] := array[
     'app_rewards_cc', 'validator_rewards_cc', 'sv_rewards_cc', 'dev_fund_cc',
     'faucet_rewards_cc', 'unfeatured_app_rewards_cc', 'unclaimed_rewards_cc'];
@@ -56,7 +52,6 @@ declare
   v_zeros      integer := 0;
   v_gap_days   integer := 0;
   v_gap_list   text[] := '{}';
-  v_rev        integer;
 begin
   -- finalize runs at :35 and render at :40; the backfill holds the finalize lock in the early hours.
   if v_minute between 30 and 44 or v_hhmm between 150 and 610 then
@@ -124,12 +119,7 @@ begin
       end if;
 
       insert into public.network_record_values (date, series, value, status, source_host, method, as_of, finalized_at)
-      values (v_day, v_series, null, 'final', null, v_issuance.method, null, now());
-      v_rev := public.revise_network_record(
-        v_day, v_series, 0, 'backfill', v_reason, v_issuance.method, v_issuance.source_host, v_issuance.as_of);
-      if v_rev <> 1 then
-        raise exception '% revision is %, expected 1', v_day, v_rev;
-      end if;
+      values (v_day, v_series, 0, 'final', v_issuance.source_host, v_issuance.method, v_issuance.as_of, now());
       v_zeros := v_zeros + 1;
     else
       insert into public.network_record_values (date, series, value, status, source_host, method, as_of, finalized_at)
@@ -147,8 +137,20 @@ begin
     end if;
   end loop;
 
+  -- 3. Mark the record dirty (scan_record_cursor 'render', as revise_network_record and finalize do), so the next render
+  --    publishes the column instead of waiting for the 24-hour re-render.
+  if v_zeros + v_gap_days > 0 then
+    insert into public.scan_record_cursor as c (id, detail, updated_at)
+    values ('render',
+            jsonb_build_object('dirty_at', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
+            now())
+    on conflict (id) do update
+      set detail = c.detail || excluded.detail,
+          updated_at = excluded.updated_at;
+  end if;
+
   raise notice 'rounds filled: %', v_filled;
-  raise notice 'days written as a measured 0 (revision 1): %', v_zeros;
+  raise notice 'days given a measured 0 (revision 0): %', v_zeros;
   raise notice 'days with issuance_cc''s gap copied: % (%)', v_gap_days, array_to_string(v_gap_list, ', ');
 
   if not v_apply then

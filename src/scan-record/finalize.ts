@@ -81,7 +81,6 @@
  */
 
 import {
-  ADDED_SERIES,
   CURSOR_FORWARD,
   CURSOR_OVERRIDES,
   CURSOR_SNAPSHOT,
@@ -364,19 +363,6 @@ export async function finalizeDate(
 
         if (c.value == null && !c.gap) {
           series[name] = { state: "unexplained", reason: "null with no gap reason" };
-          continue;
-        }
-
-        // A series a later schema version added, with no row on a day whose issuance_cc is already final: the day's
-        // split was published without it, so its value is written once, as a revision, by that version's history
-        // script (contract.ts ADDED_SERIES). A revision-0 row written here would change a published split with no
-        // revision logged. Alarmed until the script has run. A day whose issuance is still provisional (held, or not
-        // settled) gets the series here like any other, and it goes final with the split.
-        if (!e && ADDED_SERIES.includes(name) && byName.get("issuance_cc")?.status === "final") {
-          series[name] = {
-            state: "unexplained",
-            reason: "added by a later schema version after the day's issuance was final; its history script writes it",
-          };
           continue;
         }
 

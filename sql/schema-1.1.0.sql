@@ -10,8 +10,9 @@
 -- value changes here.
 --
 -- A database that already has days whose issuance_cc went final under schema 1.0.0 has no featured_asset_rewards_cc
--- row on them: finalize never writes one there and the render refuses to publish until one exists, so such a database
--- runs scripts/supabase/featured-asset-history-1.1.0.sql once, after this file and the 1.1.0 code.
+-- row on them, and the render refuses to publish until every one has it. finalize adds it, as a final 0 with no
+-- revision, only on the days of its window; such a database runs scripts/supabase/featured-asset-history-1.1.0.sql
+-- once, after this file and the 1.1.0 code, for the older days.
 --
 -- One transaction that waits at most 3 s for a lock (the fill holds network_record_rounds: apply it outside the jobs'
 -- minutes) and checks itself before it commits; a failed check rolls the whole file back.

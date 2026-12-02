@@ -200,7 +200,7 @@ export function renderMethodology(model: RecordModel, sourceHosts: string[], gen
         "A withdrawn value stays empty until a correction restores it: the daily jobs never put a withdrawn number back.",
         "Method versions: scan-1 (the StartIssuing split, captured forward or read back from Scan's update history, and the end-of-day (D+1 00:00Z) ACS snapshot, whose sum of the initialAmount of every DSO-signed Amulet and LockedAmulet is the registry's supply); scan-rt-1 (reserved for the archived round-totals endpoint, which was checked against the StartIssuing split and matches it for neither app nor validator rewards: its app rewards exceed the featured-app pool a round can issue, consistent with counting rewards collected rather than issued, so nothing from it is published).",
         `Backfill before the first public release (${RECORD_RELEASE_LABEL}) is part of release 0; revision counters start at 0 on release day.`,
-        "Schema 1.1.0 added featured_asset_rewards_cc. On each day whose issuance was already final when it shipped, its value was written once as a backfill revision of 0, after checking that no round of the day carries featured-asset rewards; a day whose rounds were not all captured keeps it empty, with the day's own gap.",
+        "Schema 1.1.0 added featured_asset_rewards_cc. On each day whose issuance was already final when it shipped, the column was added as a measured 0, after checking that no round of the day carries featured-asset rewards; no published value changed, so it is not a revision. A day whose rounds were not all captured keeps it empty, with the day's own gap.",
       ],
     },
     {

@@ -415,12 +415,16 @@ describe("scripts/supabase/featured-asset-history-1.1.0.sql (the 1.1.0 history, 
     expect(code).not.toMatch(/^\s*(begin|commit|rollback)\s*;/im);
   });
 
-  it("writes the measured 0 only through revise_network_record, as a backfill with issuance_cc's provenance", () => {
-    expect(code).toMatch(
-      /public\.revise_network_record\(\s+v_day, v_series, 0, 'backfill', v_reason, v_issuance\.method, v_issuance\.source_host, v_issuance\.as_of\)/,
+  it("adds the measured 0 as a final value with issuance_cc's provenance and no revision, and never changes a stored value", () => {
+    expect(code).toContain(
+      "values (v_day, v_series, 0, 'final', v_issuance.source_host, v_issuance.method, v_issuance.as_of, now());",
     );
-    expect(code).not.toMatch(/update public\.network_record_values/);
+    // Owner, 02/12/2026: no published value changes, so nothing is a revision.
+    expect(code).not.toContain("revise_network_record");
+    expect(code).not.toMatch(/(update|delete from) public\.network_record_(values|revisions|gaps)\b/);
     expect(code).toContain("v_series     constant text := 'featured_asset_rewards_cc';");
+    // And it marks the record dirty, as the RPC and finalize do, so the next render publishes the column.
+    expect(code).toMatch(/insert into public\.scan_record_cursor as c \(id, detail, updated_at\)\s+values \('render',/);
   });
 
   it("refuses a day whose rounds are not all stored at 0, whose issuance is not its seven categories, or whose issuance is not final", () => {

@@ -103,9 +103,10 @@ const failed = (error: string): PublishResult => ({
 });
 
 /**
- * The days whose issuance_cc was already final when a schema version added a series, and still lack its row: that
- * version's history script writes it once, as a revision (contract.ts ADDED_SERIES; finalize never does). Rendered
- * before it has run, every such day would read provisional, with a synthesized open gap for the series, and no day final.
+ * The days whose issuance_cc was already final when a schema version added a series, and still lack its row: finalize
+ * adds it on the days of its window and that version's history script on every older day (contract.ts ADDED_SERIES).
+ * Rendered before then, every such day would read provisional, with a synthesized open gap for the series, and no day
+ * final.
  */
 export function daysAwaitingAddedSeries(model: RecordModel): string[] {
   return model.dates.filter((d) => {

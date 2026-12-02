@@ -211,7 +211,7 @@ describe("the Postgres and in-memory stores agree through finalize and publish",
 });
 
 describe("scripts/supabase/featured-asset-history-1.1.0.sql in Postgres", () => {
-  it("writes a day final under 1.0.0 once, as a revision of 0, after which finalize settles it and the render publishes", async () => {
+  it("adds a final 0 with no revision to a day final under 1.0.0, once, after which finalize settles it and the render publishes", async () => {
     const db = await freshDb();
     try {
       const pg = postgresRecordStore(client(db));
@@ -235,15 +235,20 @@ describe("scripts/supabase/featured-asset-history-1.1.0.sql in Postgres", () => 
       expect(script).toContain("if false then");
       await expect(db.exec(script)).rejects.toMatchObject({ message: "DRY RUN (rolled back): 1 zeros, 0 gap days, 0 rounds filled" });
       expect((await db.query("select 1 from network_record_values where series = 'featured_asset_rewards_cc'")).rows).toEqual([]);
+      const dirtyAt = async () =>
+        ((await db.query("select detail->>'dirty_at' as d from scan_record_cursor where id = 'render'")).rows[0] as { d: string } | undefined)?.d;
+      const dirtyBefore = await dirtyAt();
       await db.exec(script.replace("v_apply      constant boolean := false;", "v_apply      constant boolean := true;"));
       const [row] = (await pg.getValues(DATE)).filter((v) => v.series === "featured_asset_rewards_cc");
       const [issuance] = (await pg.getValues(DATE)).filter((v) => v.series === "issuance_cc");
-      expect(row).toMatchObject({ status: "final", revision: 1, method: issuance.method, source_host: issuance.source_host });
+      expect(row).toMatchObject({ status: "final", revision: 0, method: issuance.method, source_host: issuance.source_host });
       expect(Number(row.value)).toBe(0);
       expect(new Date(row.as_of!).toISOString()).toBe(new Date(issuance.as_of!).toISOString());
-      const revisions = (await db.query("select kind, old_value, new_value::text as new from network_record_revisions where series = 'featured_asset_rewards_cc'")).rows;
-      expect(revisions).toMatchObject([{ kind: "backfill", old_value: null }]);
-      expect(Number((revisions[0] as { new: string }).new)).toBe(0);
+      // No published value changed: no revision is logged, and the render cursor is marked dirty for the next render.
+      expect((await db.query("select 1 from network_record_revisions where series = 'featured_asset_rewards_cc'")).rows).toEqual([]);
+      const dirtyAfter = await dirtyAt();
+      expect(dirtyAfter).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(dirtyAfter).not.toBe(dirtyBefore);
 
       // Run again: nothing left to write.
       await expect(db.exec(script)).rejects.toMatchObject({ message: "DRY RUN (rolled back): 0 zeros, 0 gap days, 0 rounds filled" });
@@ -252,7 +257,10 @@ describe("scripts/supabase/featured-asset-history-1.1.0.sql in Postgres", () => 
       expect(settled.wrote).toBe(0);
       const files = memoryFileCache();
       expect((await publishRecord({ reader: postgresRecordReader(client(db)), cache: files, now })).ok).toBe(true);
-      expect(JSON.parse(files.files.get(`days/${DATE}.json`)!.body)).toMatchObject({ status: "final", revision: 1 });
+      const day = JSON.parse(files.files.get(`days/${DATE}.json`)!.body);
+      expect(day).toMatchObject({ status: "final", revision: 0, revisions: [] });
+      expect(day.values.featured_asset_rewards_cc).toMatchObject({ value: "0.0000000000", revision: 0, revised_at: null });
+      expect(files.files.get("revisions.csv")!.body).not.toContain("featured_asset_rewards_cc");
     } finally {
       await db.close();
     }
